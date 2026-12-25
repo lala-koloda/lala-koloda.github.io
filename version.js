@@ -1,1 +1,1 @@
-globalThis.SHELL_VERSION="2.2";
+globalThis.SHELL_VERSION="2.3";
