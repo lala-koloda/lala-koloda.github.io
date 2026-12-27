@@ -124,6 +124,20 @@ function prcLine(r) {
   return [term('prc', 'КПУ'), ' ', r.prc.options.map((o, i) => [i > 0 && ' или ', o.cards.map((c, j) => [j > 0 && ' и ', suited(c.card)])])];
 }
 
+// Почему КПУ именно такая, если в таблице напечатано иначе или карт две
+function prcNotes(r) {
+  if (r.joker) return null;
+  const s = r.prc, single = s.options[0].cards[0];
+  return [s.options.some(o => o.cards.length > 1) && note(!s.boundary && /ИЛИ/.test(s.cardsPrinted)
+    ? `В таблице КПУ между картами напечатано «ИЛИ»: ${s.cardsPrinted} (стр. ${s.page}). На стр. 13 автор пишет, что у Скорпиона два управителя, Марс и Плутон, и учитывать нужно обе карты.`
+    : 'У Скорпиона два управителя, Марс и Плутон, поэтому карт две. Автор советует учитывать обе (стр. 13).'),
+  single.printed !== single.card && note(h('p', {}, 'В таблице КПУ на этот день напечатано ', suited(single.printed), ` (стр. ${s.page}). Это расходится с Картой Меркурия в Жизненном Наборе и с другой строкой таблицы на той же странице: там `, suited(single.card), '. Похоже на опечатку, поэтому разбор идёт по ', suited(single.card), '.'))];
+}
+// Ограничения, общие для разбора человека и пары
+const limits = (...kids) => block('Источники и ограничения', null, kids,
+  h('p', {class: 'small muted'}, 'Расчёт идёт по дате из документа. Автор пишет, что важна дата по истинному солнечному времени, а оно отличается от времени на часах (стр. 10). Приложение его не вычисляет и старые часовые пояса не учитывает. О возможной соседней дате оно предупреждает, если указано время с 23:00 до 03:00. Этот промежуток выбран для приложения, в книге его нет.'),
+  h('p', {class: 'small muted'}, 'Личный Духовный Набор целиком приложение не строит: полного правила для него в книге не найдено. Связи по Духовному Набору взяты готовыми из таблиц книги.'));
+
 // ---------- экран 1: быстрый анализ ----------
 const errors = {a: null, b: null};
 function screenHome() {
@@ -192,17 +206,15 @@ function screenPerson(k) {
     r.joker && note('У Джокера в книге нет Карты Планетного Управления, Жизненного Набора и таблицы связей (стр. 278). Поэтому здесь только его описание.'),
     block(term('birth'), r.birth.page, cardText(c, g))];
   if (!r.joker) {
-    const s = r.prc, single = s.options[0].cards[0];
+    const s = r.prc;
     const list = s.options.flatMap(o => o.cards.map(x => ({...x, sign: o.sign})));
     out.push(block(term('prc'), s.page, boundaryNote(k, r, draw),
-      s.options.some(o => o.cards.length > 1) && note(!s.boundary && /ИЛИ/.test(s.cardsPrinted)
-        ? `В таблице между картами напечатано «ИЛИ»: ${s.cardsPrinted}. На стр. 13 автор пишет, что у Скорпиона два управителя, Марс и Плутон, и учитывать нужно обе карты.`
-        : 'У Скорпиона два управителя, Марс и Плутон, поэтому карт две. Автор советует учитывать обе (стр. 13).'),
-      single.printed !== single.card && note(h('p', {}, 'В таблице на этот день напечатано ', suited(single.printed), '. Это расходится с Картой Меркурия в Жизненном Наборе и с другой строкой таблицы на той же странице: там ', suited(single.card), `. Похоже на опечатку, поэтому разбор ниже по `, suited(single.card), '.')),
+      prcNotes(r),
       list.some(x => x.sign === 'ЛЕВ') && note('У Льва Карта Планетного Управления совпадает с Картой Рождения. Автор считает, что качества карты от этого проявляются сильнее (стр. 12).'),
       list.map(x => h('div', {class: 'field'}, h('div', {class: 'who'}, playing(x.card), h('div', {}, h('h3', {}, spoken(x.card)), h('div', {class: 'muted'}, `${cap(x.sign)}, ${PLANET[x.planet]}`), born(x.card))), prcText(x.card)))));
     out.push(frameBlock(c, r.frame, g.frame), lifeBlock(r.life, g.life));
   }
+  out.push(limits());
   return [name, out];
 }
 const prcText = c => { const t = T().prc[c]; return [t.notes.map(n => note(n)), brief(t), more('Полный текст карты как КПУ', t)]; };
@@ -242,8 +254,11 @@ const roleName = r => r === 'BC' ? 'Карта Рождения' : 'КПУ';
 function indexList(list) {
   return h('ul', {class: 'idx'}, list.map(x => h('li', {}, h('b', {}, signed(x.value)), h('div', {}, h('p', {}, term(x.kind, IDX[x.kind])), h('p', {class: x.text ? null : 'muted'}, x.text ?? `В главе VI нет толкования для ${IDX_OF[x.kind]} ${signed(x.value)}.`), page(x.pages)))));
 }
+// Пометки «для такого-то числа толкования нет» стоят рядом с самими числами
+const isIndexNote = n => /^Для .+ в главе VI .+ толкования нет/.test(n);
 const linkMore = (t, common, shared) => h('details', {}, h('summary', {}, 'Подробнее о связи'), sectionsOf(t.sections.filter(s => s.title !== 'Кратко')),
   h('p', {class: 'small muted'}, `Собственные индексы связи: привлекательность ${signed(t.indexes[0])}, напряжённость ${signed(t.indexes[1])}, совместимость ${signed(t.indexes[2])} (стр. ${t.indexPage}).`),
+  t.notes.filter(isIndexNote).map(n => h('p', {class: 'small muted'}, n.replace(/ -(\d)/g, ' −$1'))),
   t === T().links['КЛДН'] && note('В примере на стр. 24–25 для этой же связи напечатаны другие числа: 8, −4, 10. В книге есть оба варианта, здесь выше показаны числа из описания связи на стр. 293. На индексы пары это не влияет, они берутся из таблиц карт.'),
   shared && more(`Общий раздел: ${t.shared}`, common, common.notes));
 function linkItem(l, who, partner, short) {
@@ -255,8 +270,15 @@ function linkItem(l, who, partner, short) {
     l.suggested && more(`Предположительно: ${l.suggested}, ${T().links[l.suggested].title}`, T().links[l.suggested]));
   const common = T().common[t.shared];
   return h('li', {}, h('h3', {}, h('span', {class: 'code'}, l.printed), linkTitle(t.title)), h('p', {class: 'roles'}, `${slot}. Человек: `, h('span', {class: 'name'}, who), '. Партнёр: ', h('span', {class: 'name'}, partner), '.'),
-    alias && note('В таблицах и на стр. 329 напечатано ДНК, а в списке сокращений на стр. 23 эта связь названа ДКН.'), t.notes.filter(n => !(alias && /ДНК/.test(n)) && !/^Для .+ в главе VI .+ толкования нет/.test(n)).map(n => note(n)), brief(t),
+    alias && note('В таблицах и на стр. 329 напечатано ДНК, а в списке сокращений на стр. 23 эта связь названа ДКН.'), t.notes.filter(n => !(alias && /ДНК/.test(n)) && !isIndexNote(n)).map(n => note(n)), brief(t),
     linkMore(t, common, !short));
+}
+// Одно сравнение через КПУ: две первые связи, под ними вся остальная строка таблицы
+function comparison(c, who, partner) {
+  const same = c.row.subject === c.row.partner && note(h('p', {}, 'Карты одинаковые: ', suited(c.row.subject), `. Строка на стр. ${c.row.page} описывает людей с одинаковой Картой Рождения, поэтому в ней стоит СКРЖ. Здесь совпали ${c.roles[0] === c.roles[1] ? 'КПУ, для этого в книге есть отдельная связь СКПУ' : 'Карта Рождения и КПУ, для этого в книге есть отдельная связь КРКПУ'}, она показана выше.`));
+  return h('details', {}, h('summary', {}, comparisonTitle(c, who, partner), ': ', c.row.links.slice(0, 2).map(l => l.printed || 'пусто').join(', ')), h('p', {}, page(c.row.page)), c.why && same,
+    h('ul', {class: 'links'}, c.row.links.slice(0, 2).map(l => linkItem(l, who, partner))),
+    h('details', {}, h('summary', {}, 'Индексы и остальные связи этой строки'), indexList(c.row.indexes), c.row.otherPrint && note('На стр. 22 для этой пары карт последний индекс напечатан как 10.'), h('ul', {class: 'links'}, c.row.links.slice(2).map(l => linkItem(l, who, partner, true)))));
 }
 function comparisonTitle(c, who, partner) {
   const role = (name, r, x, card) => [h('span', {class: 'name'}, name), `, ${roleName(r)} `, suited(card), x && h('span', {class: 'muted'}, ` (${cap(x.sign)}, ${PLANET[x.planet]})`)];
@@ -268,16 +290,21 @@ function screenPair() {
   const a = calc('a'), b = calc('b'); if (!a || !b) return null;
   const R = {a, b}, res = engine.pair(a, b), N = {a: nameOf('a'), b: nameOf('b')};
   const head = k => h('div', {class: 'panel'}, h('div', {class: 'who'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'))),
-    midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw));
+    midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw), prcNotes(R[k]));
   const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), !res.joker && shareButton('pair'), disclaimer(), h('div', {class: 'duo'}, head('a'), head('b'))];
   const title = `${N.a} и ${N.b}`;
   if (res.joker) return [title, [...out, note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.')], true];
 
   const W = {ab: ['a', 'b'], ba: ['b', 'a']};
+  // При каких именно знаках возникает совпадение
+  const ifSign = s => {
+    const by = s.code === 'СКПУ' ? [['a', s.prcA], ['b', s.prcB]] : [[s.prcOf, s.prc]];
+    return by.filter(([, x]) => !x.sure).map(([k, x]) => `${N[k]}: нужен знак ${cap(x.sign)}, тогда КПУ ${glyph(x.card)} (${PLANET[x.planet]}).`).join(' ');
+  };
   const special = res.special.map(s => {
     const t = T().links[s.code], common = T().common[t.shared];
     const text = s.code === 'СКПУ' ? ['КПУ обоих людей: ', suited(s.card), '.'] : [`Карта Рождения (${N[s.birthOf]}) и КПУ (${N[s.prcOf]}): `, suited(s.card), '.'];
-    return h('li', {}, h('h3', {}, h('span', {class: 'code'}, s.code), linkTitle(t.title)), h('p', {class: 'name'}, text), !s.sure && note('Связь есть, только если подтвердится знак, при котором карты совпадают.'), t.notes.map(n => note(n)), brief(t),
+    return h('li', {}, h('h3', {}, h('span', {class: 'code'}, s.code), linkTitle(t.title)), h('p', {class: 'name'}, text), s.secondary && note('Дни рождения совпадают, поэтому главная связь здесь СКРЖ, она ниже. Автор в таком случае обычно разбирает только её (стр. 27). Эта связь дана для справки.'), !s.sure && note(`Связь есть, только если подтвердится знак. ${ifSign(s)}`), t.notes.map(n => note(n)), brief(t),
       linkMore(t, common, true));
   });
 
@@ -301,20 +328,19 @@ function screenPair() {
       block([term('link', 'Связи'), ' по ', term('birth', 'Картам Рождения')], main.row.page, h('p', {}, comparisonTitle(main, N[x], N[y])), h('p', {class: 'muted small'}, 'От самой сильной к самой слабой (стр. 22). ', term('roles', 'Кто здесь человек, а кто партнёр'), blanks > 0 && ' Связей меньше пяти: автор советует таким уделять больше внимания (стр. 24).'),
         h('ul', {class: 'links'}, main.row.links.map(l => linkItem(l, N[x], N[y])))),
       block([term('link', 'Связи'), ' через ', term('prc', 'КПУ')], '27, 28', h('p', {class: 'muted small'}, 'К связям по Картам Рождения автор добавляет две первые связи из каждого сравнения с Картами Планетного Управления.'),
-        v.sameDay && note(NO_MEAN.SAME_DAY), v.skipped.filter(s => s.why === 'COINCIDENCE').map(s => note(h('p', {}, h('strong', {}, s.roles.map(roleName).join(' и ')), ': у обоих ', suited(s.subject), `. Это совпадение описано выше. В таблице на стр. ${s.page} строка для двух одинаковых карт говорит о совпадении Карт Рождения, поэтому здесь она не показана.`))),
-        v.skipped.some(s => s.why === 'SAME_AS_BIRTH') && note('У Льва КПУ та же, что Карта Рождения. Сравнения с ней повторили бы уже показанные, поэтому здесь они пропущены.'),
-        v.comparisons.slice(1).map(c => h('details', {}, h('summary', {}, comparisonTitle(c, N[x], N[y]), ': ', c.row.links.slice(0, 2).map(l => l.printed || 'пусто').join(', ')), h('p', {}, page(c.row.page)),
-          h('ul', {class: 'links'}, c.row.links.slice(0, 2).map(l => linkItem(l, N[x], N[y]))),
-          h('details', {}, h('summary', {}, 'Индексы и остальные связи этой строки'), indexList(c.row.indexes), c.row.otherPrint && note(`На стр. 22 для этой пары карт последний индекс напечатан как 10.`), h('ul', {class: 'links'}, c.row.links.slice(2).map(l => linkItem(l, N[x], N[y], true))))))),
-      block('Средние индексы четырёх сравнений', 28, v.mean ? [h('p', {class: 'muted small'}, 'Так считает автор в примере на стр. 28: складывает четыре строки, делит на четыре и округляет.'),
+        v.sameDay && note(NO_MEAN.SAME_DAY), v.comparisons.slice(1).map(c => comparison(c, N[x], N[y])),
+        v.reference.length > 0 && h('details', {}, h('summary', {}, `Для справки: остальные строки таблиц (${v.reference.length})`), h('p', {class: 'muted small'}, 'Эти строки напечатаны в таблицах книги, но самостоятельным сравнением здесь не служат: ' + (v.sameDay ? 'дни рождения совпадают.' : 'в них повторяется карта, которая уже участвует в разборе.') + ' В среднее они не входят.'),
+          v.reference.some(c => c.why === 'SAME_AS_BIRTH') && note('У Льва КПУ та же, что Карта Рождения, поэтому сравнения с ней повторяют сравнения с Картой Рождения.'),
+          v.reference.map(c => comparison(c, N[x], N[y])))),
+      block('Средние индексы четырёх сравнений', 28, v.mean ? [h('p', {class: 'muted small'}, 'Так считает автор в примере на стр. 28: складывает четыре строки и делит на четыре. ' + (v.printedMean ? 'Это та самая пара карт, поэтому ниже есть и числа, напечатанные в книге.' : 'Он советует округлить результат, но общего правила округления в книге нет, поэтому здесь точные числа.')),
         h('div', {class: 'scroll', tabindex: '0', role: 'group', 'aria-label': 'Расчёт среднего'}, h('table', {}, h('tr', {}, h('th', {}, 'Сравнение'), Object.values(IDX).map(t => h('th', {}, t))),
           v.comparisons.map(c => h('tr', {}, h('td', {}, suited(c.row.subject), ' → ', suited(c.row.partner)), c.row.indexes.map(i => h('td', {}, signed(i.value))))),
-          h('tr', {}, h('th', {}, 'Среднее'), v.mean.map(m => h('td', {}, signed(m.exact).replace('.', ',')))), h('tr', {}, h('th', {}, 'Округлённо'), v.mean.map(m => h('td', {}, m.rounded === null ? 'ровно посередине, правила в книге нет' : signed(m.rounded)))))) ]
+          h('tr', {}, h('th', {}, 'Среднее'), v.mean.map(m => h('td', {}, signed(m.exact).replace('.', ',')))), v.printedMean && h('tr', {}, h('th', {}, `В книге, стр. ${v.printedMean.page}`), v.printedMean.values.map(n => h('td', {}, signed(n)))))) ]
         : note('Среднее не считается. ' + NO_MEAN[v.noMean]))]);
     keepOpen();
   };
   paint(); out.push(holder);
-  out.push(block('Источники и ограничения', null, h('p', {class: 'small muted'}, 'Связи и индексы взяты из таблиц книги дословно. В таблицу автор поместил до пяти самых сильных связей, поэтому отсутствие связи в строке не значит, что её нет (стр. 22, 24). Как именно автор получал индексы, книга точно не объясняет, поэтому приложение их не пересчитывает.')));
+  out.push(limits(h('p', {class: 'small muted'}, 'Связи и индексы взяты из таблиц книги дословно. В таблицу автор поместил до пяти самых сильных связей, поэтому отсутствие связи в строке не значит, что её нет (стр. 22, 24). Как именно автор получал индексы, книга точно не объясняет, поэтому приложение их не пересчитывает.')));
   return [title, out, true];
 }
 
@@ -377,9 +403,12 @@ function dataForm(onDone) {
     try { await importFile(f); onDone(); } catch (x) { err.textContent = `${x.message}.${file ? ' Прежние данные остались на месте.' : ''}`; e.target.value = ''; }
   }}), err);
 }
+// Два вступления автора не привязаны к отдельной связи, поэтому открываются отсюда и из разбора пары
+const INTROS = ['Введение к главе V — типы взаимоотношений', 'Глава VI. Значение индексов'];
 function screenMore() {
   return ['Ещё', [h('h1', {tabindex: '-1'}, 'Ещё'),
     block('О приложении', null, h('p', {}, `Версия приложения: ${APP_VERSION}`), h('p', {}, `Версия данных: ${file.version}`), h('p', {class: 'small muted name'}, `SHA-256 данных: ${file.sha256}`), h('p', {}, `Источник: ${file.payload.book}.`), h('p', {}, file.payload.disclaimer)),
+    block('Вступления из книги', null, INTROS.map(k => more(k, T().common[k], T().common[k].notes))),
     block('Словарь терминов', null, h('ul', {class: 'terms'}, file.payload.glossary.map(g => h('li', {}, term(g.key))))),
     embedded ? null : block('Обновить данные', null, dataForm(() => { draw(); $live.textContent = 'Данные обновлены'; }))]];
 }

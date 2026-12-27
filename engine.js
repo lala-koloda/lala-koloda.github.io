@@ -119,13 +119,11 @@ export function createEngine(data) {
     const sameDay = a.monthDay === b.monthDay && samePrc(a, b);
     const pa = flat(a), pb = flat(b);
     const comparisons = [{roles: ['BC', 'BC'], limit: 5, row: row(a.birth.card, b.birth.card)}];
-    const skipped = [];
+    const reference = []; // строки из таблиц, показанные для справки: в среднее не входят
     const add = (roles, x, y, subject, partner) => {
-      const c = {roles, limit: 2, prcA: x, prcB: y};
-      if (sameDay) return;
-      if ((x && a.prc.status === 'SAME_AS_BIRTH') || (y && b.prc.status === 'SAME_AS_BIRTH')) return void skipped.push({...c, subject, partner, why: 'SAME_AS_BIRTH'});
-      if (subject === partner) return void skipped.push({...c, subject, partner, page: pairs[subject].page, why: 'COINCIDENCE'});
-      comparisons.push({...c, row: row(subject, partner)});
+      const c = {roles, limit: 2, prcA: x, prcB: y, row: row(subject, partner)};
+      const why = sameDay ? 'SAME_DAY' : (x && a.prc.status === 'SAME_AS_BIRTH') || (y && b.prc.status === 'SAME_AS_BIRTH') ? 'SAME_AS_BIRTH' : subject === partner ? 'COINCIDENCE' : null;
+      if (why) reference.push({...c, why}); else comparisons.push(c);
     };
     for (const y of pb) add(['BC', 'PRC'], null, y, a.birth.card, y.card);
     for (const x of pa) add(['PRC', 'BC'], x, null, x.card, b.birth.card);
@@ -143,21 +141,21 @@ export function createEngine(data) {
     else if (comparisons.length !== 4) noMean = 'COINCIDENCE';
     else {
       const sums = [0, 1, 2].map(i => comparisons.reduce((s, c) => s + c.row.indexes[i].value, 0));
-      mean = sums.map(s => ({sum: s, exact: s / 4, rounded: Math.abs(s % 4) === 2 ? null : Math.round(s / 4) + 0}));
+      mean = sums.map(s => ({sum: s, exact: s / 4}));
     }
-    return {comparisons, skipped, mean, noMean, sameDay};
+    // Общего правила округления в книге нет: напечатанные целые числа есть только у её примера
+    const example = mean && [a.birth.card, pa[0].card, b.birth.card, pb[0].card].join() === '2C,KC,8H,6S';
+    return {comparisons, reference, mean, printedMean: example ? {page: 28, values: [3, 3, 0]} : null, noMean, sameDay};
   }
 
   function pair(a, b) {
     if (a.joker || b.joker) return {joker: true, ab: null, ba: null, special: []};
     const ab = view(a, b), ba = view(b, a), special = [];
-    if (!ab.sameDay) {
-      // Держатель общей Карты Рождения и держатель такой же КПУ
-      for (const y of flat(b)) if (y.card === a.birth.card) special.push({code: 'КРКПУ', card: y.card, birthOf: 'a', prcOf: 'b', prc: y, sure: y.sure});
-      for (const x of flat(a)) if (x.card === b.birth.card) special.push({code: 'КРКПУ', card: x.card, birthOf: 'b', prcOf: 'a', prc: x, sure: x.sure});
-      for (const x of flat(a)) for (const y of flat(b)) if (x.card === y.card) special.push({code: 'СКПУ', card: x.card, prcA: x, prcB: y, sure: x.sure && y.sure});
-    }
-    return {joker: false, ab, ba, special};
+    // Держатель общей Карты Рождения и держатель такой же КПУ
+    for (const y of flat(b)) if (y.card === a.birth.card) special.push({code: 'КРКПУ', card: y.card, birthOf: 'a', prcOf: 'b', prc: y, sure: y.sure});
+    for (const x of flat(a)) if (x.card === b.birth.card) special.push({code: 'КРКПУ', card: x.card, birthOf: 'b', prcOf: 'a', prc: x, sure: x.sure});
+    for (const x of flat(a)) for (const y of flat(b)) if (x.card === y.card) special.push({code: 'СКПУ', card: x.card, prcA: x, prcB: y, sure: x.sure && y.sure});
+    return {joker: false, ab, ba, special: special.map(s => ({...s, secondary: ab.sameDay}))};
   }
   return {person, row, pair, describe, born, ring};
 }

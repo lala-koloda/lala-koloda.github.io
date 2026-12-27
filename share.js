@@ -20,6 +20,9 @@ export function shareText({person, pair, a, b}, {explain, dates, names}, data, b
   const sign = s => s[0] + s.slice(1).toLowerCase();
   const ruling = r => {
     if (r.prc.status === 'BOUNDARY') put('День на границе двух знаков Зодиака, поэтому возможны разные карты. Точный знак покажет гороскоп.');
+    const single = r.prc.options[0].cards[0];
+    if (single.printed !== single.card) put(`В таблице книги на этот день напечатано ${full(single.printed)}, похоже на опечатку. Разбор идёт по карте ${full(single.card)}.`);
+    if (/ИЛИ/.test(r.prc.cardsPrinted) && r.prc.status === 'TWO_RULERS') put('В таблице между двумя картами напечатано «ИЛИ», но у Скорпиона два управителя, и автор советует учитывать обе карты.');
     for (const o of r.prc.options) for (const c of o.cards) put(`${full(c.card)}${r.prc.options.length > 1 ? `, если знак ${sign(o.sign)}` : ''}. ${brief(T.prc[c.card])}`);
   };
   const source = `По книге Роберта Кэмпа «Карты любви». ${data.disclaimer}`;
@@ -42,7 +45,7 @@ export function shareText({person, pair, a, b}, {explain, dates, names}, data, b
   put(names.join(' и '), source);
   head('Карты этих людей'); about('birth', G('birth').title); about('prc', G('prc').title);
   [a, b].forEach((r, i) => { if (i) gap(); put(names[i] + (dates ? `, ${date(r)}` : '')); unsure(r); put(`Карта Рождения: ${full(r.birth.card)}. ${brief(T.cards[r.birth.card])}`); put('Карта Планетного Управления:'); ruling(r); });
-  if (pair.special.length) { head('Совпадения карт'); for (const s of pair.special) put(`• ${T.links[s.code].title}: ${full(s.card)}.${s.sure ? '' : ' Только если подтвердится знак Зодиака.'} ${brief(T.links[s.code])}`); }
+  if (pair.special.length) { head('Совпадения карт'); for (const s of pair.special) put(`• ${T.links[s.code].title}: ${full(s.card)}.${s.sure ? '' : ' Только если подтвердится знак Зодиака.'}${s.secondary ? ' Для справки: дни рождения совпадают, и главная связь здесь совпадение Карт Рождения.' : ''} ${brief(T.links[s.code])}`); }
   head('Как читать разбор пары');
   if (explain) { for (const k of ['roles', 'link', 'attraction', 'tension', 'compatibility']) about(k, G(k).title); out.pop(); }
   else put('У каждого свой взгляд на отношения, поэтому разбора два.');
