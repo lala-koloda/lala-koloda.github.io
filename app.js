@@ -192,8 +192,10 @@ function frameBlock(card, frame, notes) {
 }
 function lifeBlock(life, notes) {
   const wrong = life.positions.filter(x => x.differs);
+  const place = x => cardRow(x.card, [term(x.position, PLANET[x.position]), ':'], h('div', {class: 'small muted'}, cap1(entry(x.position).short)));
   return block(term('life'), life.page, wrong.map(x => h('div', {class: 'note differs'}, h('p', {}, h('strong', {}, PLANET[x.position] + '. '), 'По расчёту ', suited(x.card), ', в книге напечатано ', suited(x.printed), '.'))), notes.map(n => note(n)),
-    h('details', {}, h('summary', {}, 'Все 12 карт и их даты'), h('ul', {class: 'cards'}, life.positions.map(x => cardRow(x.card, [term(x.position, PLANET[x.position]), ':'], h('div', {class: 'small muted'}, cap1(entry(x.position).short)))))));
+    h('h3', {class: 'field'}, 'Уроки и награда'), h('ul', {class: 'cards'}, ['LESSON', 'SATURN', 'REWARD'].map(k => place(life.positions.find(x => x.position === k)))),
+    h('details', {}, h('summary', {}, 'Все 12 карт и их даты'), h('ul', {class: 'cards'}, life.positions.map(place))));
 }
 function cardText(card, groups) {
   const t = T().cards[card], rank = T().ranks[card.slice(0, -1)];
