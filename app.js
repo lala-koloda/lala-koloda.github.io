@@ -1,5 +1,469 @@
-(()=>{'use strict';const DATA_KIND='lc-spike-data',BACKUP_KIND='lc-spike-backup',FORMAT=1,DB='lc-synthetic-spike',STORE='snapshot',KEY='current',MAX_DATA=131072,MAX_BACKUP=196608;const exact=(x,keys)=>{if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).sort().join('|')!==keys.slice().sort().join('|'))throw Error('Invalid object shape')};const str=(s,max=128)=>{if(typeof s!=='string'||!s.length||s.length>max)throw Error('Invalid string')};const id=s=>{str(s,32);if(!/^[A-Z][A-Z0-9_-]*$/.test(s))throw Error('Invalid identifier')};const canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);async function sha(v){let bytes=new TextEncoder().encode(canonical(v));let d=await crypto.subtle.digest('SHA-256',bytes);return [...new Uint8Array(d)].map(n=>n.toString(16).padStart(2,'0')).join('')}
-const parse=(text,max)=>{if(typeof text!=='string'||new TextEncoder().encode(text).length>max)throw Error('File too large or invalid input');return JSON.parse(text)};function list(x,max){if(!Array.isArray(x)||x.length>max)throw Error('Invalid list')};function unique(x){if(new Set(x.map(v=>v.id)).size!==x.length)throw Error('Duplicate id')};function validateProfiles(profiles){list(profiles,32);for(const p of profiles){exact(p,['id','label','note']);id(p.id);str(p.label);if(typeof p.note!=='string'||p.note.length>256)throw Error('Invalid note')}unique(profiles)}
-async function envelope(x,kind){exact(x,['kind','version','payload','sha256']);if(x.kind!==kind||x.version!==FORMAT)throw Error('Unsupported kind/version');if(typeof x.sha256!=='string'||!/^[a-f0-9]{64}$/.test(x.sha256)||await sha(x.payload)!==x.sha256)throw Error('Checksum mismatch')};async function validateData(x){await envelope(x,DATA_KIND);exact(x.payload,['items']);list(x.payload.items,100);for(const r of x.payload.items){exact(r,['id','label']);id(r.id);str(r.label)}unique(x.payload.items);return x};async function validateBackup(x){await envelope(x,BACKUP_KIND);exact(x.payload,['profiles','dataset']);validateProfiles(x.payload.profiles);if(x.payload.dataset!==null)await validateData(x.payload.dataset);return x};const dbp=new Promise((resolve,reject)=>{let r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});async function read(){let d=await dbp;return new Promise((resolve,reject)=>{let t=d.transaction(STORE,'readonly'),r=t.objectStore(STORE).get(KEY);r.onsuccess=()=>resolve(r.result||{profiles:[],dataset:null});r.onerror=()=>reject(r.error)})}async function commit(state){let d=await dbp;await new Promise((resolve,reject)=>{let t=d.transaction(STORE,'readwrite');t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('transaction aborted'));t.objectStore(STORE).put(state,KEY)});return state}
-async function draw(){document.getElementById('state').textContent=JSON.stringify(await read(),null,2);document.getElementById('status').textContent='Shell v'+globalThis.SHELL_VERSION+' | '+(navigator.onLine?'online':'offline')+' | build 2.3'};async function importPackage(text){let x=await validateData(parse(text,MAX_DATA));let old=await read();let next={profiles:old.profiles,dataset:x};await commit(next);await draw();return next};async function putProfile(profile){validateProfiles([profile]);let old=await read();let p=old.profiles.slice(),i=p.findIndex(v=>v.id===profile.id);if(i<0)p.push(profile);else p[i]=profile;validateProfiles(p);await commit({profiles:p,dataset:old.dataset});await draw();return p};async function exportBackup(){let payload=await read();let text=JSON.stringify({kind:BACKUP_KIND,version:FORMAT,payload,sha256:await sha(payload)},null,2);await validateBackup(parse(text,MAX_BACKUP));return text};async function restoreBackup(text){let x=await validateBackup(parse(text,MAX_BACKUP));await commit(x.payload);await draw();return x.payload};async function showPersistence(requested=false){let persisted=typeof navigator.storage?.persisted==='function'?await navigator.storage.persisted():null;let prefix=requested?'Запрос выполнен, ':'';let status=persisted===true?'хранение закреплено. ':persisted===false?'хранение не закреплено. ':'состояние хранения неизвестно. ';document.getElementById('storage-state').textContent=prefix+status+'Сделайте резервную копию; хранение браузера не гарантирует сохранность данных.';return persisted}async function persist(){if(!navigator.storage?.persist){await showPersistence(false);return {requested:false,result:null,persisted:null}}let result=await navigator.storage.persist();let persisted=await showPersistence(true);return {requested:true,result,persisted}};
-async function download(){let text=await exportBackup(),u=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='synthetic-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),500)};function action(id,fn){document.getElementById(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(e=>{document.getElementById('status').textContent='Rejected: '+String(e.message||e)}))};async function readFile(id,max){let f=document.getElementById(id).files[0];if(!f||f.size>max)throw Error('Choose a small JSON file');return f.text()};action('import-data',async()=>importPackage(await readFile('data-file',MAX_DATA)));action('restore',async()=>restoreBackup(await readFile('backup-file',MAX_BACKUP)));action('demo',async()=>{await putProfile({id:'P1',label:'TEST PROFILE A',note:'synthetic only'});await putProfile({id:'P2',label:'TEST PROFILE B',note:'synthetic only'})});action('backup',download);action('persist',()=>persist());action('print',()=>window.print());window.addEventListener('online',draw);window.addEventListener('offline',draw);let api={version:()=>globalThis.SHELL_VERSION,snapshot:read,importPackage,putProfile,exportBackup,restoreBackup,persist,ready:false};window.spike=api;(async()=>{await dbp;await draw();await showPersistence(false);if('serviceWorker'in navigator)await navigator.serviceWorker.register('sw.js');api.ready=true})().catch(e=>{document.getElementById('status').textContent='Init failed: '+e.message});})();
+import {parseData, checkData, MAX_BYTES, CARDS} from './data-check.js';
+import {createEngine, parseDate, countCard, PLANET_STEPS} from './engine.js';
+import {shareText} from './share.js';
+import {APP_VERSION} from './version.js';
+
+const $main = document.getElementById('main'), $menu = document.querySelector('.menu'), $live = document.getElementById('live');
+let file = null, engine = null, embedded = false;
+const blank = () => ({name: '', day: '', month: '', year: '', time: '', sign: null, useAlt: false, dateSure: false});
+const people = {a: blank(), b: blank()};
+
+// ---------- мелочи ----------
+// Весь текст попадает на страницу только как текст, без разбора HTML
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(Infinity).filter(x => x !== null && x !== undefined && x !== false));
+  return e;
+}
+const SUIT = {H: '♥', C: '♣', D: '♦', S: '♠'};
+const SUIT_WORD = {H: 'червей', C: 'треф', D: 'бубен', S: 'пик'};
+const RANK_WORD = {A: 'Туз', 2: 'Двойка', 3: 'Тройка', 4: 'Четвёрка', 5: 'Пятёрка', 6: 'Шестёрка', 7: 'Семёрка', 8: 'Восьмёрка', 9: 'Девятка', 10: 'Десятка', J: 'Валет', Q: 'Дама', K: 'Король'};
+const glyph = c => c === 'JOKER' ? 'Джокер' : c.slice(0, -1) + SUIT[c.at(-1)];
+const spoken = c => c === 'JOKER' ? 'Джокер' : `${RANK_WORD[c.slice(0, -1)] ?? c.slice(0, -1)} ${SUIT_WORD[c.at(-1)]}`;
+const suited = c => c === 'JOKER' ? 'Джокер' : h('span', {class: 'HD'.includes(c.at(-1)) ? 'red-ink' : null}, c.slice(0, -1), h('span', {class: 'suit'}, SUIT[c.at(-1)]));
+const signed = n => String(n).replace('-', '−');
+const cap1 = s => s[0].toUpperCase() + s.slice(1);
+const cap = s => s[0] + s.slice(1).toLowerCase();
+const PLANET = {MOON: 'Луна', SUN: 'Солнце', MERCURY: 'Меркурий', VENUS: 'Венера', MARS: 'Марс', JUPITER: 'Юпитер', SATURN: 'Сатурн', URANUS: 'Уран', NEPTUNE: 'Нептун', PLUTO: 'Плутон', REWARD: 'Космическая Награда', LESSON: 'Космический Урок'};
+const IDX = {attraction: 'Привлекательность', tension: 'Напряжённость', compatibility: 'Совместимость'};
+const IDX_OF = {attraction: 'привлекательности', tension: 'напряжённости', compatibility: 'совместимости'};
+const MONTH = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const MONTH_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const MONTH_NAME = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const dateText = d => `${d.day} ${MONTH[d.month - 1]} ${d.year}`;
+const nameOf = k => people[k].name.trim() || (k === 'a' ? 'Первый человек' : 'Второй человек');
+const page = p => h('span', {class: 'page'}, `стр. ${p}`);
+const note = (...kids) => h('div', {class: 'note'}, kids.map(k => typeof k === 'string' ? h('p', {}, k) : k));
+const disclaimer = () => h('p', {class: 'disclaimer'}, file.payload.disclaimer);
+
+function playing(c, {big, link = true} = {}) {
+  const cls = ['pc', big && 'big', c === 'JOKER' && 'joker', c !== 'JOKER' && 'HD'.includes(c.at(-1)) && 'red'].filter(Boolean).join(' ');
+  const inner = c === 'JOKER' ? 'Джокер' : [h('span', {'aria-hidden': 'true'}, c.slice(0, -1)), h('span', {class: 'suit', 'aria-hidden': 'true'}, SUIT[c.at(-1)])];
+  return link ? h('a', {class: cls, href: '#/card/' + c, 'aria-label': `${spoken(c)}, открыть описание`}, inner) : h('span', {class: cls, role: 'img', 'aria-label': spoken(c)}, inner);
+}
+// ---------- пояснения терминов ----------
+const $hint = document.getElementById('hint');
+const entry = k => file.payload.glossary.find(g => g.key === k);
+const term = (k, label) => h('button', {type: 'button', class: 'term', 'aria-haspopup': 'dialog', onclick: () => showTerm(k)}, label ?? entry(k).title);
+const withTerms = s => s.split(/(\[\[[^\]]+\]\])/).map(x => { const m = x.match(/^\[\[(.+)\|(.+)\]\]$/); return m ? term(m[1], m[2]) : x; });
+// В названии связи пояснение открывают место (Венера, Сатурн…) и набор, в котором оно находится
+const PLACE = [['MOON', 'Карт[аы] Луны'], ['MERCURY', 'Карт[аы] Меркурия'], ['VENUS', 'Карт[аы] Венеры'], ['MARS', 'Карт[аы] Марса'], ['JUPITER', 'Карт[аы] Юпитера'], ['SATURN', 'Карт[аы] Сатурна'], ['URANUS', 'Карт[аы] Урана'], ['NEPTUNE', 'Карт[аы] Нептуна'], ['PLUTO', 'Карт[аы] Плутона'],
+  ['REWARD', 'Космической Награды'], ['LESSON', 'Космического Урока'], ['spirit', 'Духовном Наборе'], ['life', 'Жизненном Наборе'], ['karmic', 'Кармические Карты'], ['relatives', 'Кармических Родственников'], ['prc', 'Карт(?:ой)? Планетного Управления']];
+const PLACE_RE = new RegExp('(' + PLACE.map(x => x[1]).join('|') + ')');
+const linkTitle = t => t.split(PLACE_RE).map((x, i) => i % 2 ? term(PLACE.find(p => new RegExp('^' + p[1] + '$').test(x))[0], x) : x);
+function openDialog(...kids) {
+  const fresh = !$hint.open;
+  $hint.replaceChildren(h('div', {class: 'sheet'}, kids, h('div', {class: 'row field'}, h('button', {type: 'button', class: 'primary', onclick: () => $hint.close()}, 'Закрыть'))));
+  if (fresh) $hint.showModal();
+  $hint.scrollTop = 0; $hint.querySelector('h2').focus({preventScroll: true});
+}
+$hint.addEventListener('click', e => { if (e.target === $hint) $hint.close(); }); // нажатие мимо подсказки закрывает её
+function showTerm(k) {
+  const g = entry(k);
+  openDialog(h('h2', {id: 'hint-title', tabindex: '-1'}, g.title), g.text.map(t => h('p', {}, withTerms(t))), h('p', {class: 'small muted'}, `По книге, стр. ${g.pages}. Пересказано простыми словами.`));
+}
+
+// «Рождённые: 5 янв, 3 фев…» по таблице на стр. 11
+const born = c => h('div', {class: 'born'}, 'Рождённые: ', engine.born[c].map((d, i) => [i > 0 && ', ', h('span', {class: 'nowrap'}, `${d.day} ${MONTH_SHORT[d.month - 1]}`)]));
+const cardRow = (c, title, ...kids) => h('li', {}, playing(c), h('div', {}, title && h('strong', {}, title), title && ' ', h('span', {}, spoken(c)), born(c), kids));
+const blockOf = b => b.table
+  ? h('div', {class: 'scroll', tabindex: '0', role: 'group', 'aria-label': 'Таблица'}, h('table', {}, b.table.map((r, i) => h('tr', {}, r.map(c => h(i ? 'td' : 'th', {}, c))))))
+  : [b.lead && h('h4', {}, b.lead), h('p', {}, b.text)];
+const sectionsOf = list => h('div', {class: 'text'}, list.map(s => [h('h3', {}, s.title, ' ', page(s.pages)), s.blocks.map(blockOf)]));
+const brief = t => { const s = t.sections.find(x => x.title === 'Кратко'); return s && h('div', {class: 'text'}, s.blocks.map(b => h('p', {}, b.text)), page(s.pages)); };
+function more(title, t, notes = []) {
+  const list = t.sections.filter(s => s.title !== 'Кратко');
+  // Длинный текст раскрывается по разделам книги, чтобы не вываливать всё сразу
+  return h('details', {}, h('summary', {}, title), notes.map(n => note(n)), list.length === 1 ? sectionsOf(list)
+    : list.map(s => h('details', {class: 'inner'}, h('summary', {}, s.title, ' ', page(s.pages)), h('div', {class: 'text'}, s.blocks.map(blockOf)))));
+}
+
+// ---------- расчёт по введённым людям ----------
+function calc(k) {
+  const p = people[k], r = parseDate(p.day, p.month, p.year);
+  if (r.error) return null;
+  const input = {...r.date, time: p.time, sign: p.sign, dateSure: p.dateSure};
+  const base = engine.person(input);
+  if (!p.useAlt || !base.alternative) return base;
+  return {...engine.person({...base.alternative.date, sign: p.sign}), hypothetical: base};
+}
+const isBlank = p => !p.name.trim() && !p.day && !p.month && !p.year && !p.time;
+
+// ---------- общие части ----------
+function signPicker(k, prc, redraw) {
+  const p = people[k];
+  const set = s => { p.sign = s; redraw(); $live.textContent = s ? 'Выбран знак ' + cap(s) : 'Показаны оба варианта'; };
+  return h('div', {class: 'row', role: 'group', 'aria-label': 'Знак'},
+    h('button', {type: 'button', 'aria-pressed': String(!p.sign), onclick: () => set(null), 'data-key': k + 'none'}, 'Точно не знаю'),
+    prc.signs.map(s => h('button', {type: 'button', 'aria-pressed': String(p.sign === s), onclick: () => set(s), 'data-key': k + s}, cap(s))));
+}
+function boundaryNote(k, r, redraw) {
+  if (!r.prc?.boundary) return null;
+  return note(h('p', {}, h('strong', {}, 'Граница знаков. '), `В таблице напечатано «${r.prc.signPrinted}», карты «${r.prc.cardsPrinted}» (стр. ${r.prc.page}). `,
+    r.prc.confirmedSign ? 'Знак выбран вручную.' : 'Пока знак не уточнён, показаны оба варианта. Автор советует узнать точный знак по гороскопу (стр. 13).'), signPicker(k, r.prc, redraw));
+}
+function midnightNote(k, r, redraw) {
+  const base = r.hypothetical ?? r, p = people[k];
+  if (!base.alternative) return null;
+  const alt = base.alternative, flip = v => () => { p.useAlt = v; p.dateSure = !v; p.sign = null; redraw(); };
+  return note(h('p', {}, h('strong', {}, 'Рождение около полуночи. '), `По солнечному времени дата могла быть и ${dateText(alt.date)}, Карта Рождения тогда `, suited(alt.card), '. Дату решает истинное солнечное время (стр. 10), приложение его не вычисляет. ', r.dateUnsure && 'Пока дата не выбрана, показан разбор по дате из документа.'),
+    h('div', {class: 'row', role: 'group', 'aria-label': 'Какую дату разбирать'},
+      h('button', {type: 'button', 'aria-pressed': String(p.dateSure), onclick: flip(false), 'data-key': k + 'doc'}, dateText(base.date)),
+      h('button', {type: 'button', 'aria-pressed': String(p.useAlt), onclick: flip(true), 'data-key': k + 'alt'}, dateText(alt.date))));
+}
+const cardLabel = c => c === 'JOKER' ? 'Джокер' : glyph(c);
+function prcLine(r) {
+  if (r.joker) return 'КПУ нет';
+  if (r.prc.status === 'SAME_AS_BIRTH') return [term('prc', 'КПУ'), ' ', suited(r.birth.card), ', та же карта'];
+  return [term('prc', 'КПУ'), ' ', r.prc.options.map((o, i) => [i > 0 && ' или ', o.cards.map((c, j) => [j > 0 && ' и ', suited(c.card)])])];
+}
+
+// ---------- экран 1: быстрый анализ ----------
+const errors = {a: null, b: null};
+function screenHome() {
+  const block = k => {
+    const p = people[k], err = errors[k], id = s => `${k}-${s}`;
+    const part = (f, label, max, ph) => h('div', {}, h('label', {for: id(f)}, label), h('input', {id: id(f), inputmode: 'numeric', autocomplete: 'off', maxlength: max, placeholder: ph, value: p[f],
+      'aria-invalid': err?.field === f ? 'true' : null, 'aria-describedby': err ? id('err') : null,
+      oninput: e => { p[f] = e.target.value; p.sign = null; p.useAlt = p.dateSure = false; }}));
+    return h('fieldset', {}, h('legend', {}, k === 'a' ? 'Первый человек' : 'Второй человек', k === 'b' && h('span', {class: 'muted small'}, ' · если нужен разбор пары')),
+      h('label', {for: id('name')}, 'Имя или метка ', h('span', {class: 'muted small'}, 'можно не заполнять')),
+      h('input', {id: id('name'), autocomplete: 'off', maxlength: 80, value: p.name, oninput: e => { p.name = e.target.value; }}),
+      h('div', {class: 'field', role: 'group', 'aria-label': 'Дата рождения'}, h('div', {class: 'date'}, part('day', 'День', 2, '14'), part('month', 'Месяц', 2, '6'), part('year', 'Год', 4, '1985'))),
+      err && h('p', {class: 'err', id: id('err')}, err.error),
+      h('details', {open: !!p.time}, h('summary', {}, 'Родился около полуночи?'), h('p', {class: 'small muted'}, 'Время важно, если человек родился между 23:00 и 03:00: карта могла быть соседней. Если время неизвестно, оставьте пустым.'),
+        h('div', {class: 'time'}, h('label', {for: id('time')}, 'Время рождения'), h('input', {id: id('time'), type: 'time', value: p.time, oninput: e => { p.time = e.target.value; p.useAlt = p.dateSure = false; }}))));
+  };
+  const submit = () => {
+    errors.a = errors.b = null;
+    const check = k => { const r = parseDate(people[k].day, people[k].month, people[k].year); if (r.error) errors[k] = r; };
+    check('a'); if (!isBlank(people.b)) check('b');
+    const bad = errors.a ? 'a' : errors.b ? 'b' : null;
+    if (!bad) { direction = 'ab'; scrolls.clear(); opened.clear(); go(isBlank(people.b) ? '#/a' : '#/pair'); return; }
+    draw(); document.getElementById(`${bad}-${errors[bad].field}`).focus(); $live.textContent = errors[bad].error;
+  };
+  const clear = () => { people.a = blank(); people.b = blank(); errors.a = errors.b = null; draw(); document.getElementById('a-name').focus(); };
+  const ready = ['a', 'b'].filter(calc);
+  return ['Быстрый анализ', [h('h1', {tabindex: '-1'}, 'Быстрый анализ'), h('p', {class: 'muted'}, 'Карты человека по дате рождения и связи между двумя людьми.'),
+    ready.length > 0 && h('p', {}, h('a', {href: ready.length > 1 ? '#/pair' : '#/' + ready[0]}, `Вернуться к разбору: ${ready.map(nameOf).join(' и ')}`)),
+    // Не <form>: некоторые просмотрщики файлов молча запрещают отправку форм
+    h('div', {role: 'form', 'aria-label': 'Даты для разбора', onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); submit(); } }}, block('a'), block('b'), h('div', {class: 'row field'}, h('button', {class: 'primary', type: 'button', onclick: submit}, 'Показать разбор'), h('button', {type: 'button', class: 'link', onclick: clear}, 'Очистить'))),
+    h('p', {class: 'small muted'}, 'Имена и даты никуда не отправляются и не сохраняются: после закрытия страницы они исчезнут.')]];
+}
+
+// ---------- экран 2: разбор человека ----------
+const FRAME_NOTE = /рамк|Кармическ(?:ие|ими|их) Карт|прошлого воплощения/i, LIFE_NOTE = /Космическ(?:ая|ой) Наград|Карт(?:ой|а) (?:Венеры|Нептуна|Плутона)|Жизненного Набора/i;
+const noteGroups = t => ({frame: t.notes.filter(n => FRAME_NOTE.test(n)), life: t.notes.filter(n => !FRAME_NOTE.test(n) && LIFE_NOTE.test(n)), text: t.notes.filter(n => !FRAME_NOTE.test(n) && !LIFE_NOTE.test(n))});
+const T = () => file.payload.texts;
+const block = (title, p, ...kids) => h('section', {class: 'block'}, h('div', {class: 'head'}, h('h2', {}, title), p && page(p)), kids);
+
+function frameBlock(card, frame, notes) {
+  const misprint = x => x.printed !== x.card && h('div', {class: 'small'}, `В книге напечатано ${x.printed.replace(/S$/, '♠')}, предположительно `, suited(x.card), '.');
+  const group = (t, about, list) => [h('h3', {class: 'field'}, t), about && h('p', {class: 'small muted'}, about), list.length ? h('ul', {class: 'cards'}, list.map(x => cardRow(x.card, null, misprint(x)))) : h('p', {class: 'muted'}, 'В книге напечатано «нет».')];
+  const owed = [['Человек в долгу перед ними.', 'Карта показывает скрытые качества, в которых ему есть куда расти.'], ['Они в долгу перед человеком.', 'Карта показывает его врождённые способности и таланты.']];
+  return block(term('karmic'), frame.page, notes.map(n => note(n)),
+    frame.karmic.length === 6 ? [h('p', {class: 'muted small'}, 'Эта карта входит в ', term('special', 'особую группу из семи карт'), '. Все они связаны между собой, но кто кому должен, в книге не определено (стр. 14, 333).'), h('ul', {class: 'cards'}, frame.karmic.map(x => cardRow(x.card)))]
+      : h('ul', {class: 'cards'}, frame.karmic.map((x, i) => cardRow(x.card, null, h('div', {class: 'small'}, h('strong', {}, owed[i][0]), ' ', owed[i][1], ' ', page(14))))),
+    group(term('relatives'), null, frame.relatives), group(term('previous'), null, frame.previous));
+}
+function lifeBlock(life, notes) {
+  const wrong = life.positions.filter(x => x.differs);
+  return block(term('life'), life.page, wrong.map(x => h('div', {class: 'note differs'}, h('p', {}, h('strong', {}, PLANET[x.position] + '. '), 'По расчёту ', suited(x.card), ', в книге напечатано ', suited(x.printed), '.'))), notes.map(n => note(n)),
+    h('details', {}, h('summary', {}, 'Все 12 карт и их даты'), h('ul', {class: 'cards'}, life.positions.map(x => cardRow(x.card, [term(x.position, PLANET[x.position]), ':'], h('div', {class: 'small muted'}, cap1(entry(x.position).short)))))));
+}
+function cardText(card, groups) {
+  const t = T().cards[card], rank = T().ranks[card.slice(0, -1)];
+  return [groups.text.map(n => note(n)), brief(t), more('Полный текст карты', t), rank && more(`Общее для карт этого достоинства: ${rank.title}`, rank, rank.notes)];
+}
+function screenPerson(k) {
+  const r = calc(k); if (!r) return null;
+  const c = r.birth.card, t = T().cards[c], g = noteGroups(t), name = nameOf(k);
+  const both = !!calc(k === 'a' ? 'b' : 'a');
+  const out = [h('p', {class: 'row'}, both && h('a', {href: '#/pair'}, 'К разбору пары'), h('a', {href: '#/'}, 'Изменить даты')),
+    h('h1', {tabindex: '-1', class: 'name'}, name),
+    h('div', {class: 'hero'}, playing(c, {big: true}), h('div', {}, h('div', {class: 'muted'}, dateText(r.date), r.hypothetical && ', возможная дата'), h('h2', {}, t.title), born(c), h('div', {class: 'muted'}, prcLine(r)))),
+    shareButton(k), disclaimer(), midnightNote(k, r, draw),
+    r.joker && note('У Джокера в книге нет Карты Планетного Управления, Жизненного Набора и таблицы связей (стр. 278). Поэтому здесь только его описание.'),
+    block(term('birth'), r.birth.page, cardText(c, g))];
+  if (!r.joker) {
+    const s = r.prc, single = s.options[0].cards[0];
+    const list = s.options.flatMap(o => o.cards.map(x => ({...x, sign: o.sign})));
+    out.push(block(term('prc'), s.page, boundaryNote(k, r, draw),
+      s.options.some(o => o.cards.length > 1) && note(!s.boundary && /ИЛИ/.test(s.cardsPrinted)
+        ? `В таблице между картами напечатано «ИЛИ»: ${s.cardsPrinted}. На стр. 13 автор пишет, что у Скорпиона два управителя, Марс и Плутон, и учитывать нужно обе карты.`
+        : 'У Скорпиона два управителя, Марс и Плутон, поэтому карт две. Автор советует учитывать обе (стр. 13).'),
+      single.printed !== single.card && note(h('p', {}, 'В таблице на этот день напечатано ', suited(single.printed), '. Это расходится с Картой Меркурия в Жизненном Наборе и с другой строкой таблицы на той же странице: там ', suited(single.card), `. Похоже на опечатку, поэтому разбор ниже по `, suited(single.card), '.')),
+      list.some(x => x.sign === 'ЛЕВ') && note('У Льва Карта Планетного Управления совпадает с Картой Рождения. Автор считает, что качества карты от этого проявляются сильнее (стр. 12).'),
+      list.map(x => h('div', {class: 'field'}, h('div', {class: 'who'}, playing(x.card), h('div', {}, h('h3', {}, spoken(x.card)), h('div', {class: 'muted'}, `${cap(x.sign)}, ${PLANET[x.planet]}`), born(x.card))), prcText(x.card)))));
+    out.push(frameBlock(c, r.frame, g.frame), lifeBlock(r.life, g.life));
+  }
+  return [name, out];
+}
+const prcText = c => { const t = T().prc[c]; return [t.notes.map(n => note(n)), brief(t), more('Полный текст карты как КПУ', t)]; };
+
+// ---------- «Поделиться»: обычный текст, понятный и тому, кто с темой не знаком ----------
+const shareButton = what => h('p', {}, h('button', {type: 'button', 'aria-haspopup': 'dialog', onclick: () => showShare(what)}, 'Поделиться'));
+function showShare(what) {
+  const opt = {explain: true, dates: true}, box = h('textarea', {readonly: true, rows: 7, id: 'share-text', 'aria-label': 'Текст для отправки'}), said = h('p', {role: 'status', class: 'small'});
+  const fill = () => { box.value = shareText(what === 'pair' ? {pair: engine.pair(calc('a'), calc('b')), a: calc('a'), b: calc('b')} : {person: calc(what)}, {...opt, names: what === 'pair' ? [nameOf('a'), nameOf('b')] : [nameOf(what)]}, file.payload, engine.born); };
+  const check = (key, label) => h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: true, onchange: e => { opt[key] = e.target.checked; fill(); }}), label);
+  const copy = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(box.value); ok = true; } catch { box.focus(); box.select(); try { ok = document.execCommand('copy'); } catch { /* останется выделенным */ } }
+    said.textContent = ok ? 'Текст скопирован. Его можно вставить в сообщение или письмо.' : 'Скопировать не получилось. Текст выделен, скопируйте его вручную.';
+  };
+  const send = async () => { try { await navigator.share({text: box.value}); } catch (e) { if (e.name !== 'AbortError') copy(); } };
+  fill();
+  openDialog(h('h2', {id: 'hint-title', tabindex: '-1'}, 'Поделиться разбором'), h('p', {class: 'small muted'}, 'Приложение само ничего не отправляет: текст уйдёт, только если отправить или вставить его вручную.'),
+    check('explain', 'С пояснениями терминов'), check('dates', what === 'pair' ? 'Указать даты рождения' : 'Указать дату рождения'), box,
+    h('div', {class: 'row field'}, navigator.share && h('button', {type: 'button', onclick: send}, 'Отправить'), h('button', {type: 'button', onclick: copy}, 'Скопировать')), said);
+}
+
+// ---------- описание одной карты ----------
+function screenCard(c) {
+  const t = T().cards[c]; if (!t) return null;
+  const g = noteGroups(t), p = file.payload;
+  const day = Object.keys(p.birth.days).find(d => p.birth.days[d] === c), [month, dd] = day.split('-').map(Number);
+  const r = engine.person({day: dd, month, year: 2000});
+  return [spoken(c), [h('p', {}, h('button', {type: 'button', class: 'link', onclick: goBack}, 'Назад')),
+    h('div', {class: 'hero'}, playing(c, {big: true, link: false}), h('div', {}, h('h1', {tabindex: '-1'}, t.title), born(c))), disclaimer(),
+    block('Как Карта Рождения', null, cardText(c, g)), c !== 'JOKER' && [block('Как Карта Планетного Управления', null, prcText(c)), frameBlock(c, r.frame, g.frame), lifeBlock(r.life, g.life)]]];
+}
+
+// ---------- экран 3: разбор пары ----------
+let direction = 'ab';
+const roleName = r => r === 'BC' ? 'Карта Рождения' : 'КПУ';
+function indexList(list) {
+  return h('ul', {class: 'idx'}, list.map(x => h('li', {}, h('b', {}, signed(x.value)), h('div', {}, h('p', {}, term(x.kind, IDX[x.kind])), h('p', {class: x.text ? null : 'muted'}, x.text ?? `В главе VI нет толкования для ${IDX_OF[x.kind]} ${signed(x.value)}.`), page(x.pages)))));
+}
+const linkMore = (t, common, shared) => h('details', {}, h('summary', {}, 'Подробнее о связи'), sectionsOf(t.sections.filter(s => s.title !== 'Кратко')),
+  h('p', {class: 'small muted'}, `Собственные индексы связи: привлекательность ${signed(t.indexes[0])}, напряжённость ${signed(t.indexes[1])}, совместимость ${signed(t.indexes[2])} (стр. ${t.indexPage}).`),
+  t === T().links['КЛДН'] && note('В примере на стр. 24–25 для этой же связи напечатаны другие числа: 8, −4, 10. В книге есть оба варианта, здесь выше показаны числа из описания связи на стр. 293. На индексы пары это не влияет, они берутся из таблиц карт.'),
+  shared && more(`Общий раздел: ${t.shared}`, common, common.notes));
+function linkItem(l, who, partner, short) {
+  const alias = l.status === 'ALIAS', t = l.text && T().links[l.text];
+  const slot = `Связь ${l.slot}`;
+  if (l.status === 'BLANK') return h('li', {}, h('span', {class: 'muted'}, `${slot}: в таблице пусто.`));
+  if (l.status === 'PRINTED_NO') return h('li', {}, h('span', {class: 'muted'}, `${slot}: в таблице напечатано «нет».`));
+  if (!t) return h('li', {}, h('h3', {}, h('span', {class: 'code'}, l.printed), slot), note(`Такого сокращения нет в списке книги (стр. 23), поэтому толкования нет.${l.suggested ? ` Возможно, имелась в виду связь ${l.suggested}, но это предположение.` : ' Что имелось в виду, неизвестно.'}`),
+    l.suggested && more(`Предположительно: ${l.suggested}, ${T().links[l.suggested].title}`, T().links[l.suggested]));
+  const common = T().common[t.shared];
+  return h('li', {}, h('h3', {}, h('span', {class: 'code'}, l.printed), linkTitle(t.title)), h('p', {class: 'roles'}, `${slot}. Человек: `, h('span', {class: 'name'}, who), '. Партнёр: ', h('span', {class: 'name'}, partner), '.'),
+    alias && note('В таблицах и на стр. 329 напечатано ДНК, а в списке сокращений на стр. 23 эта связь названа ДКН.'), t.notes.filter(n => !(alias && /ДНК/.test(n)) && !/^Для .+ в главе VI .+ толкования нет/.test(n)).map(n => note(n)), brief(t),
+    linkMore(t, common, !short));
+}
+function comparisonTitle(c, who, partner) {
+  const role = (name, r, x, card) => [h('span', {class: 'name'}, name), `, ${roleName(r)} `, suited(card), x && h('span', {class: 'muted'}, ` (${cap(x.sign)}, ${PLANET[x.planet]})`)];
+  return [role(who, c.roles[0], c.prcA, c.row.subject), ' → ', role(partner, c.roles[1], c.prcB, c.row.partner)];
+}
+const NO_MEAN = {SAME_DAY: 'Дни рождения совпадают. КПУ у этих людей тоже одинаковые, но совпадение Карт Рождения сильнее, и автор в таком случае обычно разбирает только его (стр. 27).', DATE_UNSURE: 'Один из людей родился около полуночи. Сначала нужно выбрать дату в карточке человека вверху страницы.', SAME_BIRTH: 'Карты Рождения у этих людей одинаковые, а такого случая в книжном примере нет.', PRINT_CONFLICT: 'Для пары 10♣ и 9♣ в книге напечатаны разные числа (стр. 22 и стр. 24, 215), поэтому точного среднего нет.', BOUNDARY: 'Знак одного из людей не уточнён, карт больше, чем в книжном примере.', TWO_RULERS: 'У Скорпиона две Карты Планетного Управления, а такого случая в книжном примере нет.', SAME_AS_BIRTH: 'У Льва Карта Планетного Управления та же, что Карта Рождения, а такого случая в книжном примере нет.', COINCIDENCE: 'Одна из карт у этих людей совпадает, четырёх обычных сравнений не получается.'};
+
+function screenPair() {
+  const a = calc('a'), b = calc('b'); if (!a || !b) return null;
+  const R = {a, b}, res = engine.pair(a, b), N = {a: nameOf('a'), b: nameOf('b')};
+  const head = k => h('div', {class: 'panel'}, h('div', {class: 'who'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'))),
+    midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw));
+  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), !res.joker && shareButton('pair'), disclaimer(), h('div', {class: 'duo'}, head('a'), head('b'))];
+  const title = `${N.a} и ${N.b}`;
+  if (res.joker) return [title, [...out, note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.')], true];
+
+  const W = {ab: ['a', 'b'], ba: ['b', 'a']};
+  const special = res.special.map(s => {
+    const t = T().links[s.code], common = T().common[t.shared];
+    const text = s.code === 'СКПУ' ? ['КПУ обоих людей: ', suited(s.card), '.'] : [`Карта Рождения (${N[s.birthOf]}) и КПУ (${N[s.prcOf]}): `, suited(s.card), '.'];
+    return h('li', {}, h('h3', {}, h('span', {class: 'code'}, s.code), linkTitle(t.title)), h('p', {class: 'name'}, text), !s.sure && note('Связь есть, только если подтвердится знак, при котором карты совпадают.'), t.notes.map(n => note(n)), brief(t),
+      linkMore(t, common, true));
+  });
+
+  const summary = d => {
+    const [x, y] = W[d], row = res[d].comparisons[0].row, first = row.links[0], ft = first.text && T().links[first.text];
+    return h('div', {class: 'panel'}, h('h3', {class: 'name'}, `Как это переживает ${N[x]}`), h('p', {class: 'roles'}, 'Карта ', suited(row.subject), ' в отношениях с картой ', suited(row.partner), ', ', page(row.page)),
+      indexList(row.indexes), row.otherPrint && note(`В примере на стр. ${row.otherPrint.page} для этой же пары напечатаны индексы ${row.otherPrint.indexes.map(signed).join(', ')}. На стр. 24 и в таблице на стр. ${row.page}: ${row.indexes.map(i => signed(i.value)).join(', ')}.`),
+      ft && h('p', {}, h('strong', {}, 'Самая сильная связь: '), `${first.printed}. `, ft.sections[0].blocks.map(z => z.text).join(' ')));
+  };
+  out.push(block('Сводка', null, h('p', {class: 'muted small'}, 'У каждого свой взгляд на отношения, поэтому в книге для пары две строки (стр. 22). Числа взяты из неё дословно, приложение их не усредняет.'), h('div', {class: 'duo'}, summary('ab'), summary('ba'))));
+  // В примере на стр. 27 КПУ Бубновых Семёрок названа иначе, чем в таблице
+  const example = [a, b].every(r => r.birth.card === '7D' && r.prc.options.some(o => o.cards.some(c => c.card === '5S'))) && !res.ab.sameDay;
+  if (example) special.unshift(h('li', {}, note('На стр. 27 автор приводит похожую пару, людей с днями рождения 10 июня и 4 сентября, и называет их КПУ 5♣. В таблице на стр. 164 для обеих дат напечатано 5♠, здесь взято это значение.')));
+  if (special.length) out.push(block('Совпадения карт', '23, 27', h('ul', {class: 'links'}, special)));
+
+  const holder = h('div');
+  const paint = () => {
+    const [x, y] = W[direction], v = res[direction], main = v.comparisons[0], blanks = main.row.links.filter(l => ['BLANK', 'PRINTED_NO'].includes(l.status)).length;
+    const btn = d => h('button', {type: 'button', 'aria-pressed': String(direction === d), 'data-key': 'dir' + d, onclick: () => { direction = d; paint(); holder.querySelector(`[data-key=dir${d}]`).focus(); }}, h('span', {class: 'cut'}, `Взгляд: ${N[W[d][0]]}`));
+    holder.replaceChildren(...[h('div', {class: 'sticky row', role: 'group', 'aria-label': 'Чей взгляд'}, btn('ab'), btn('ba')),
+      block([term('link', 'Связи'), ' по ', term('birth', 'Картам Рождения')], main.row.page, h('p', {}, comparisonTitle(main, N[x], N[y])), h('p', {class: 'muted small'}, 'От самой сильной к самой слабой (стр. 22). ', term('roles', 'Кто здесь человек, а кто партнёр'), blanks > 0 && ' Связей меньше пяти: автор советует таким уделять больше внимания (стр. 24).'),
+        h('ul', {class: 'links'}, main.row.links.map(l => linkItem(l, N[x], N[y])))),
+      block([term('link', 'Связи'), ' через ', term('prc', 'КПУ')], '27, 28', h('p', {class: 'muted small'}, 'К связям по Картам Рождения автор добавляет две первые связи из каждого сравнения с Картами Планетного Управления.'),
+        v.sameDay && note(NO_MEAN.SAME_DAY), v.skipped.filter(s => s.why === 'COINCIDENCE').map(s => note(h('p', {}, h('strong', {}, s.roles.map(roleName).join(' и ')), ': у обоих ', suited(s.subject), `. Это совпадение описано выше. В таблице на стр. ${s.page} строка для двух одинаковых карт говорит о совпадении Карт Рождения, поэтому здесь она не показана.`))),
+        v.skipped.some(s => s.why === 'SAME_AS_BIRTH') && note('У Льва КПУ та же, что Карта Рождения. Сравнения с ней повторили бы уже показанные, поэтому здесь они пропущены.'),
+        v.comparisons.slice(1).map(c => h('details', {}, h('summary', {}, comparisonTitle(c, N[x], N[y]), ': ', c.row.links.slice(0, 2).map(l => l.printed || 'пусто').join(', ')), h('p', {}, page(c.row.page)),
+          h('ul', {class: 'links'}, c.row.links.slice(0, 2).map(l => linkItem(l, N[x], N[y]))),
+          h('details', {}, h('summary', {}, 'Индексы и остальные связи этой строки'), indexList(c.row.indexes), c.row.otherPrint && note(`На стр. 22 для этой пары карт последний индекс напечатан как 10.`), h('ul', {class: 'links'}, c.row.links.slice(2).map(l => linkItem(l, N[x], N[y], true))))))),
+      block('Средние индексы четырёх сравнений', 28, v.mean ? [h('p', {class: 'muted small'}, 'Так считает автор в примере на стр. 28: складывает четыре строки, делит на четыре и округляет.'),
+        h('div', {class: 'scroll', tabindex: '0', role: 'group', 'aria-label': 'Расчёт среднего'}, h('table', {}, h('tr', {}, h('th', {}, 'Сравнение'), Object.values(IDX).map(t => h('th', {}, t))),
+          v.comparisons.map(c => h('tr', {}, h('td', {}, suited(c.row.subject), ' → ', suited(c.row.partner)), c.row.indexes.map(i => h('td', {}, signed(i.value))))),
+          h('tr', {}, h('th', {}, 'Среднее'), v.mean.map(m => h('td', {}, signed(m.exact).replace('.', ',')))), h('tr', {}, h('th', {}, 'Округлённо'), v.mean.map(m => h('td', {}, m.rounded === null ? 'ровно посередине, правила в книге нет' : signed(m.rounded)))))) ]
+        : note('Среднее не считается. ' + NO_MEAN[v.noMean]))]);
+    keepOpen();
+  };
+  paint(); out.push(holder);
+  out.push(block('Источники и ограничения', null, h('p', {class: 'small muted'}, 'Связи и индексы взяты из таблиц книги дословно. В таблицу автор поместил до пяти самых сильных связей, поэтому отсутствие связи в строке не значит, что её нет (стр. 22, 24). Как именно автор получал индексы, книга точно не объясняет, поэтому приложение их не пересчитывает.')));
+  return [title, out, true];
+}
+
+// ---------- экран «Даты»: таблицы и счёт вручную ----------
+const count = {day: 10, month: 10};
+const PLANET_GEN = {MOON: 'Луны', SUN: 'Солнца', MERCURY: 'Меркурия', VENUS: 'Венеры', MARS: 'Марса', JUPITER: 'Юпитера', SATURN: 'Сатурна', URANUS: 'Урана', NEPTUNE: 'Нептуна', PLUTO: 'Плутона'};
+function spread(from, targets) {
+  const cell = c => h('td', {class: c === from ? 'from' : targets.includes(c) ? 'to' : null}, c && suited(c), c === from && h('span', {class: 'sr'}, ', Карта Рождения'), targets.includes(c) && h('span', {class: 'sr'}, ', искомая карта'));
+  const rows = Array.from({length: 7}, (_, i) => engine.ring.slice(i * 7, i * 7 + 7).reverse()), top = engine.ring.slice(49).reverse();
+  return h('div', {class: 'scroll', tabindex: '0', role: 'group', 'aria-label': 'Расклад Жизненного Набора'}, h('table', {class: 'spread'}, [['', '', ...top, '', ''], ...rows].map(r => h('tr', {}, r.map(cell)))));
+}
+function countSteps() {
+  const {day, month} = count, k = `${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  if (!file.payload.birth.days[k]) return note(`В этом месяце нет ${day}-го числа.`);
+  const r = countCard(day, month), step = (t, ...kids) => h('li', {}, h('strong', {}, t), ' ', kids);
+  const place = (r.number - 1) % 13 + 1, base = r.number - place, suit = r.card.at(-1);
+  const steps = [step('Удвоить месяц.', `${month} × 2 = ${r.doubled}`), step('Прибавить день.', `${r.doubled} + ${day} = ${r.sum}`), step('Отнять от 55.', `55 − ${r.sum} = ${r.number}`)];
+  if (r.card === 'JOKER') steps.push(step('Ноль.', 'Это Джокер, у него нет ни масти, ни КПУ.'));
+  else {
+    steps.push(step('Найти масть.', `Черви 1–13, трефы 14–26, бубны 27–39, пики 40–52. Число ${r.number} попадает в ${{H: 'черви', C: 'трефы', D: 'бубны', S: 'пики'}[suit]}.`),
+      step('Найти карту.', base ? `${r.number} − ${base} = ${place}. ` : '', `Туз 1, числа как есть, Валет 11, Дама 12, Король 13. Получается ${spoken(r.card)}, `, suited(r.card), '.'));
+  }
+  const p = file.payload.prc[k], cards = p ? p.options.flatMap(o => o.cards.map(c => ({...c, sign: o.sign}))) : [];
+  return [h('div', {class: 'hero'}, playing(r.card, {big: true}), h('div', {}, h('div', {class: 'muted'}, `${day} ${MONTH[month - 1]}`), h('h3', {}, spoken(r.card)), born(r.card))),
+    h('ol', {class: 'steps'}, steps),
+    h('p', {class: 'small muted'}, 'Этого счёта в книге нет: автор даёт только готовую таблицу и пишет, что чёткой системы в ней не видно (стр. 10, 11). Правило проверено по этой таблице и совпало во всех 366 днях.'),
+    p && [h('h3', {class: 'field'}, 'Как найти КПУ'), h('ol', {class: 'steps'},
+      step('Знак.', p.options.length > 1 ? `На эту дату в книге два знака: ${p.options.map(o => cap(o.sign)).join(' или ')}. Точный знак даёт гороскоп (стр. 13).` : `${cap(p.options[0].sign)}, таблица на стр. ${p.page}.`),
+      step('Планета знака.', cards.map(c => `${cap(c.sign)}: ${PLANET[c.planet]}`).filter((x, i, a) => a.indexOf(x) === i).join(', ') + ' (стр. 12).'),
+      step('Отсчёт в раскладе.', cards.map(c => c.planet === 'SUN' ? ['Карта Солнца и есть Карта Рождения, ', suited(c.card), '. ']
+        : c.planet === 'MOON' ? ['Карта Луны стоит на одну раньше Карты Рождения: ', suited(c.card), '. '] : [`Карта ${PLANET_GEN[c.planet]} стоит ${PLANET_STEPS[c.planet]}-й после Карты Рождения: `, suited(c.card), '. ']))),
+      h('p', {class: 'small muted'}, 'Считать справа налево. После левого края перейти на правый край следующего ряда, после нижнего ряда на верхний короткий, потом снова на первый длинный.'),
+      spread(r.card, cards.map(c => c.card)),
+      h('p', {class: 'small muted'}, 'Расклад со стр. 357. Там в верхнем ряду справа напечатана Q♣, хотя она уже есть в следующем ряду, а 10♣ пропущена. Здесь на этом месте 10♣: так получается по таблицам самих карт.'),
+      cards.some(c => c.printed !== c.card) && note('На этот день в книге напечатана другая КПУ. Подробности в разборе человека.')]];
+}
+function screenDates() {
+  const box = h('div', {'aria-live': 'polite'}, countSteps());
+  const redo = () => { box.replaceChildren(...[countSteps()].flat(Infinity).filter(Boolean)); };
+  const pick = (id, label, values, now, set) => h('div', {}, h('label', {for: id}, label), h('select', {id, onchange: e => { set(+e.target.value); redo(); }}, values.map(([v, t]) => h('option', {value: v, selected: v === now}, t))));
+  const days = engine.born;
+  return ['Даты и карты', [h('h1', {tabindex: '-1'}, 'Даты и карты'), h('p', {class: 'muted'}, 'Введённые люди сохраняются, пока страница открыта: к ним можно вернуться через «Анализ».'),
+    block('Кто под какой картой', 11, [['H', 'Черви'], ['C', 'Трефы'], ['D', 'Бубны'], ['S', 'Пики']].map(([s, t]) => h('details', {}, h('summary', {}, h('span', {class: 'suit'}, SUIT[s]), ' ', t), h('ul', {class: 'cards'}, CARDS.filter(c => c.at(-1) === s).map(c => cardRow(c))))),
+      h('details', {}, h('summary', {}, 'Джокер'), h('ul', {class: 'cards'}, cardRow('JOKER')))),
+    block('Посчитать самостоятельно', null, h('div', {class: 'date two'}, pick('c-day', 'День', Array.from({length: 31}, (_, i) => [i + 1, String(i + 1)]), count.day, v => { count.day = v; }), pick('c-month', 'Месяц', MONTH_NAME.map((t, i) => [i + 1, t]), count.month, v => { count.month = v; })), box),
+    block('Какая карта у даты', 11, MONTH_NAME.map((t, m) => h('details', {}, h('summary', {}, t), h('ul', {class: 'days'}, Object.keys(file.payload.birth.days).filter(k => +k.slice(0, 2) === m + 1).sort().map(k => { const c = file.payload.birth.days[k]; return h('li', {}, h('a', {href: '#/card/' + c, 'aria-label': `${+k.slice(3)} ${MONTH[m]}, ${spoken(c)}`}, h('span', {class: 'muted'}, +k.slice(3)), ' ', suited(c))); })))))]];
+}
+
+// ---------- ещё: файл данных и версия ----------
+async function importFile(f) {
+  if (f.size > MAX_BYTES) throw Error('Файл данных не принят: слишком большой');
+  const x = await parseData(await f.text());
+  await store(x); use(x);
+  navigator.storage?.persist?.().catch(() => {}); // просьба не стирать данные при нехватке места
+}
+function dataForm(onDone) {
+  const err = h('p', {class: 'err', role: 'alert'});
+  return h('div', {}, h('label', {for: 'data-file'}, 'Файл данных'), h('input', {id: 'data-file', type: 'file', accept: '.json,application/json', onchange: async e => {
+    const f = e.target.files[0]; if (!f) return; err.textContent = '';
+    try { await importFile(f); onDone(); } catch (x) { err.textContent = `${x.message}.${file ? ' Прежние данные остались на месте.' : ''}`; e.target.value = ''; }
+  }}), err);
+}
+function screenMore() {
+  return ['Ещё', [h('h1', {tabindex: '-1'}, 'Ещё'),
+    block('О приложении', null, h('p', {}, `Версия приложения: ${APP_VERSION}`), h('p', {}, `Версия данных: ${file.version}`), h('p', {class: 'small muted name'}, `SHA-256 данных: ${file.sha256}`), h('p', {}, `Источник: ${file.payload.book}.`), h('p', {}, file.payload.disclaimer)),
+    block('Словарь терминов', null, h('ul', {class: 'terms'}, file.payload.glossary.map(g => h('li', {}, term(g.key))))),
+    embedded ? null : block('Обновить данные', null, dataForm(() => { draw(); $live.textContent = 'Данные обновлены'; }))]];
+}
+const screenNoData = () => ['Загрузка данных', [h('h1', {tabindex: '-1'}, 'Нужен файл данных'), h('p', {}, 'Тексты и таблицы хранятся отдельно от приложения. Выберите файл love-cards-data-1.1.0.json: он останется в этом браузере, загружать его снова не понадобится.'), dataForm(() => draw())]];
+
+// ---------- хранение ----------
+const db = () => new Promise((ok, no) => { const r = indexedDB.open('love-cards', 1); r.onupgradeneeded = () => r.result.createObjectStore('book'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+async function store(x) { const d = await db(); await new Promise((ok, no) => { const t = d.transaction('book', 'readwrite'); t.objectStore('book').put(x, 'data'); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error ?? Error('Не удалось сохранить данные')); }); d.close(); }
+async function load() { const d = await db(); const x = await new Promise((ok, no) => { const r = d.transaction('book').objectStore('book').get('data'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); d.close(); return x; }
+function use(x) { file = x; engine = createEngine(x.payload); }
+
+// Раскрытые разделы остаются раскрытыми, когда возвращаешься на экран
+const opened = new Set();
+const openKey = d => [...$main.querySelectorAll('details')].indexOf(d) + '|' + path() + '|' + (path() === '#/pair' ? direction : '');
+function keepOpen() { for (const d of $main.querySelectorAll('details')) if (opened.has(openKey(d))) d.open = true; }
+document.addEventListener('toggle', e => { const k = openKey(e.target); if (e.target.open) opened.add(k); else if (e.target.isConnected) opened.delete(k); }, true);
+
+// ---------- переходы ----------
+function route() {
+  if (!file) return screenNoData();
+  const [, a, b] = path().split('/');
+  if (a === 'more') return screenMore();
+  if (a === 'dates') return screenDates();
+  if (a === 'a' || a === 'b') return screenPerson(a);
+  if (a === 'pair') return screenPair();
+  if (a === 'card') return screenCard(decodeURIComponent(b ?? ''));
+  return screenHome();
+}
+function draw() {
+  if ($hint.open) $hint.close();
+  const key = document.activeElement?.dataset?.key;
+  const r = route(); if (!r) { goHome(); return; }
+  const [title, kids, wide] = r;
+  document.title = `${title} · Карты любви`; $main.className = wide ? 'wide' : '';
+  $main.replaceChildren(...[kids].flat(Infinity).filter(Boolean)); keepOpen();
+  const at = path().startsWith('#/more') ? 'more' : path().startsWith('#/dates') ? 'dates' : 'home';
+  $menu.replaceChildren(...(file ? [['home', '#/', 'Анализ'], ['dates', '#/dates', 'Даты'], ['more', '#/more', 'Ещё']] : []).map(([k, href, t]) => h('a', {href, 'aria-current': k === at ? 'page' : null}, t)));
+  if (key) document.querySelector(`[data-key="${key}"]`)?.focus({preventScroll: true});
+}
+// Обычно адрес экрана живёт в адресной строке. Во встроенном просмотре файла (на телефоне или
+// в окне внутри другой страницы) переходы по адресам ненадёжны, поэтому там путь хранится в памяти.
+const memory = !!document.getElementById('embedded-data') && (!isSecureContext || window.self !== window.top);
+let trail = ['#/'];
+const path = () => memory ? trail.at(-1) : location.hash;
+function go(to) { if (memory) { trail.push(to); arrive(false); } else if (location.hash === to) arrive(false); else location.hash = to; }
+function goBack() {
+  if (memory) { if (trail.length > 1) trail.pop(); arrive(true); } else if (history.length > 1) history.back(); else location.hash = '#/';
+}
+function goHome() { if (memory) { trail = ['#/']; draw(); } else location.replace('#/'); }
+
+// «Назад» возвращает на то же место страницы
+const scrolls = new Map(); let here = path(), goingBack = false, clicked = false;
+function arrive(back) {
+  here = path(); draw();
+  $main.querySelector('h1')?.focus({preventScroll: true}); scrollTo(0, back ? scrolls.get(here) ?? 0 : 0);
+}
+addEventListener('scroll', () => scrolls.set(here, scrollY), {passive: true});
+addEventListener('click', e => {
+  const a = e.target.closest?.('a'); clicked = !!a; if (a) scrolls.set(here, scrollY);
+  if (!memory || !a) return;
+  e.preventDefault(); const to = a.getAttribute('href'); if (to === '#main') $main.focus(); else go(to);
+}, true);
+if (!memory) {
+  history.scrollRestoration = 'manual';
+  addEventListener('popstate', () => { goingBack = scrolls.has(location.hash) && location.hash !== here; });
+  addEventListener('hashchange', () => {
+    if (location.hash === '#main') { history.replaceState(null, '', here || '#/'); $main.focus(); return; }
+    const back = goingBack && !clicked; clicked = goingBack = false; arrive(back);
+  });
+}
+
+// Сбой не должен выглядеть как молчание
+function failed(e) {
+  console.error(e); document.getElementById('failure')?.remove();
+  $main.prepend(h('div', {class: 'note differs', id: 'failure', role: 'alert'}, h('p', {}, h('strong', {}, 'Не получилось выполнить действие. '), 'Попробуйте обновить страницу или открыть файл в Chrome или Edge. Текст ошибки для разработчика: ', h('span', {class: 'name'}, String(e?.message ?? e)))));
+  scrollTo(0, 0);
+}
+addEventListener('error', e => { if (e.error) failed(e.error); });
+addEventListener('unhandledrejection', e => failed(e.reason));
+
+(async () => {
+  const inside = document.getElementById('embedded-data');
+  if (inside) { use(await parseData(inside.textContent)); embedded = true; }
+  else { try { const x = await load(); if (x) use(await checkData(x)); } catch (e) { console.error(e); } }
+  draw();
+  if (!inside && 'serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
+})().catch(e => { $main.replaceChildren(h('h1', {}, 'Приложение не запустилось'), h('p', {class: 'err'}, e.message)); });

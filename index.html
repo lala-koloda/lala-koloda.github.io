@@ -1,1 +1,23 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline Delivery Spike · synthetic</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"></head><body><main><h1>Проверка локального хранения</h1><p>Только синтетические данные. Не продукт.</p><p id="status" role="status">Загрузка...</p><p id="storage-state" role="status">Проверка состояния хранилища…</p><section><label>Пакет данных <input type="file" id="data-file" accept="application/json,.json"></label><button id="import-data">Импорт</button><button id="demo">Два тестовых профиля</button></section><section><button id="backup">Экспорт копии</button><label>Копия <input type="file" id="backup-file" accept="application/json,.json"></label><button id="restore">Восстановить</button><button id="persist">Запросить хранение</button><button id="print">Печать / PDF</button></section><pre id="state"></pre></main><script src="version.js"></script><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>Карты любви</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">К содержанию</a>
+<nav class="menu" aria-label="Разделы"></nav>
+<main id="main" tabindex="-1"><noscript><h1>Здесь приложение не откроется</h1><p>Этот просмотр показывает файл, но не запускает программы (JavaScript). Откройте файл в браузере: Chrome, Edge или Safari.</p></noscript></main>
+<dialog id="hint" aria-labelledby="hint-title"></dialog>
+<div id="live" class="sr" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
