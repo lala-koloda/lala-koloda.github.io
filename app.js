@@ -1,6 +1,7 @@
 import {parseData, checkData, MAX_BYTES, CARDS} from './data-check.js';
 import {createEngine, parseDate, countCard, PLANET_STEPS} from './engine.js';
 import {shareText} from './share.js';
+import {PASS_LENGTH, cleanPass, openBook, fetchBook} from './unlock.js';
 import {APP_VERSION} from './version.js';
 import {NAME_MAX, NOTE_MAX, PEOPLE_MAX, PEOPLE_MAX_BYTES, newId, makeBackup, parseBackup, mergePeople, listPeople, putPeople, deletePerson} from './people.js';
 
@@ -418,7 +419,36 @@ function screenMore() {
     block('Словарь терминов', null, h('ul', {class: 'terms'}, file.payload.glossary.map(g => h('li', {}, term(g.key))))),
     embedded ? null : block('Обновить данные', null, dataForm(() => { draw(); $live.textContent = 'Данные обновлены'; }))]];
 }
-const screenNoData = () => ['Загрузка данных', [h('h1', {tabindex: '-1'}, 'Нужен файл данных'), h('p', {}, 'Тексты и таблицы хранятся отдельно от приложения. Выберите файл love-cards-data-1.1.0.json: он останется в этом браузере, загружать его снова не понадобится.'), dataForm(() => draw())]];
+// Первый вход: пароль один раз, дальше книга лежит в этом браузере
+async function unlock(pass) {
+  const x = await parseData(await openBook(await fetchBook(), pass));
+  await store(x); use(x);
+  navigator.storage?.persist?.().catch(() => {});
+}
+const onApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const asApp = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function screenNoData() {
+  const err = h('p', {class: 'err', id: 'pass-err', role: 'alert'}), button = h('button', {type: 'button', class: 'primary', onclick: () => enter()}, 'Открыть');
+  const input = h('input', {id: 'pass', type: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', maxlength: 60, 'aria-describedby': 'pass-err pass-help', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); enter(); } }});
+  const fail = t => { err.textContent = t; input.setAttribute('aria-invalid', 'true'); input.focus(); };
+  async function enter() {
+    if (button.disabled) return;
+    const pass = cleanPass(input.value); err.textContent = ''; input.removeAttribute('aria-invalid');
+    if (!pass) return fail('Нужен пароль.');
+    if (/[^a-z0-9]/.test(pass)) return fail('В пароле только латинские буквы и цифры. Возможно, включена русская клавиатура.');
+    if (pass.length !== PASS_LENGTH) return fail(`В пароле ${PASS_LENGTH} букв и цифр, сейчас введено ${pass.length}.`);
+    button.disabled = true; button.textContent = 'Открываю книгу…'; $live.textContent = 'Открываю книгу';
+    try { await unlock(pass); draw(); $main.querySelector('h1')?.focus({preventScroll: true}); scrollTo(0, 0); $live.textContent = 'Готово'; }
+    catch (e) { console.warn(e); button.disabled = false; button.textContent = 'Открыть'; fail(`${e.message}.`); }
+  }
+  const locked = isSecureContext && crypto.subtle;
+  return ['Вход', [h('h1', {tabindex: '-1'}, 'Карты любви'),
+    onApple && !asApp && note(h('p', {}, h('strong', {}, 'На iPhone сначала нужен значок. '), 'В Safari: «Поделиться», затем «На экран „Домой“». Пароль лучше вводить уже там: у значка своё отдельное хранилище, и введённое здесь туда не попадёт.')),
+    locked ? [h('p', {}, 'Пароль нужен один раз на этом устройстве. Потом приложение открывается сразу, даже без интернета.'),
+      h('div', {class: 'field'}, h('label', {for: 'pass'}, 'Пароль'), input), h('p', {class: 'small muted', id: 'pass-help'}, 'Дефисы и большие буквы не важны.'), err, h('p', {}, button)]
+      : h('p', {}, 'Вход по паролю работает только по адресу, который начинается с https.'),
+    h('details', {open: !locked}, h('summary', {}, 'Открыть из файла'), h('p', {}, 'Запасной путь, если есть файл love-cards-data-1.1.0.json.'), dataForm(() => draw()))]];
+}
 
 // ---------- хранение ----------
 const db = () => new Promise((ok, no) => { const r = indexedDB.open('love-cards', 1); r.onupgradeneeded = () => r.result.createObjectStore('book'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
