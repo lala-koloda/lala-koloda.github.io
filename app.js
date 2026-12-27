@@ -2,10 +2,11 @@ import {parseData, checkData, MAX_BYTES, CARDS} from './data-check.js';
 import {createEngine, parseDate, countCard, PLANET_STEPS} from './engine.js';
 import {shareText} from './share.js';
 import {APP_VERSION} from './version.js';
+import {NAME_MAX, NOTE_MAX, PEOPLE_MAX, PEOPLE_MAX_BYTES, newId, makeBackup, parseBackup, mergePeople, listPeople, putPeople, deletePerson} from './people.js';
 
 const $main = document.getElementById('main'), $menu = document.querySelector('.menu'), $live = document.getElementById('live');
 let file = null, engine = null, embedded = false;
-const blank = () => ({name: '', day: '', month: '', year: '', time: '', sign: null, useAlt: false, dateSure: false});
+const blank = () => ({id: null, name: '', day: '', month: '', year: '', time: '', sign: null, useAlt: false, dateSure: false});
 const people = {a: blank(), b: blank()};
 
 // ---------- мелочи ----------
@@ -85,8 +86,9 @@ function more(title, t, notes = []) {
 }
 
 // ---------- расчёт по введённым людям ----------
-function calc(k) {
-  const p = people[k], r = parseDate(p.day, p.month, p.year);
+const calc = k => analyse(people[k]);
+function analyse(p) {
+  const r = parseDate(p.day, p.month, p.year);
   if (r.error) return null;
   const input = {...r.date, time: p.time, sign: p.sign, dateSure: p.dateSure};
   const base = engine.person(input);
@@ -98,7 +100,7 @@ const isBlank = p => !p.name.trim() && !p.day && !p.month && !p.year && !p.time;
 // ---------- общие части ----------
 function signPicker(k, prc, redraw) {
   const p = people[k];
-  const set = s => { p.sign = s; redraw(); $live.textContent = s ? 'Выбран знак ' + cap(s) : 'Показаны оба варианта'; };
+  const set = s => { p.sign = s; remember(k); redraw(); $live.textContent = s ? 'Выбран знак ' + cap(s) : 'Показаны оба варианта'; };
   return h('div', {class: 'row', role: 'group', 'aria-label': 'Знак'},
     h('button', {type: 'button', 'aria-pressed': String(!p.sign), onclick: () => set(null), 'data-key': k + 'none'}, 'Точно не знаю'),
     prc.signs.map(s => h('button', {type: 'button', 'aria-pressed': String(p.sign === s), onclick: () => set(s), 'data-key': k + s}, cap(s))));
@@ -111,7 +113,7 @@ function boundaryNote(k, r, redraw) {
 function midnightNote(k, r, redraw) {
   const base = r.hypothetical ?? r, p = people[k];
   if (!base.alternative) return null;
-  const alt = base.alternative, flip = v => () => { p.useAlt = v; p.dateSure = !v; p.sign = null; redraw(); };
+  const alt = base.alternative, flip = v => () => { p.useAlt = v; p.dateSure = !v; p.sign = null; remember(k); redraw(); };
   return note(h('p', {}, h('strong', {}, 'Рождение около полуночи. '), `По солнечному времени дата могла быть и ${dateText(alt.date)}, Карта Рождения тогда `, suited(alt.card), '. Дату решает истинное солнечное время (стр. 10), приложение его не вычисляет. ', r.dateUnsure && 'Пока дата не выбрана, показан разбор по дате из документа.'),
     h('div', {class: 'row', role: 'group', 'aria-label': 'Какую дату разбирать'},
       h('button', {type: 'button', 'aria-pressed': String(p.dateSure), onclick: flip(false), 'data-key': k + 'doc'}, dateText(base.date)),
@@ -135,7 +137,8 @@ function prcNotes(r) {
 }
 // Ограничения, общие для разбора человека и пары
 const limits = (...kids) => block('Источники и ограничения', null, kids,
-  h('p', {class: 'small muted'}, 'Расчёт идёт по дате из документа. Автор пишет, что важна дата по истинному солнечному времени, а оно отличается от времени на часах (стр. 10). Приложение его не вычисляет и старые часовые пояса не учитывает. О возможной соседней дате оно предупреждает, если указано время с 23:00 до 03:00. Этот промежуток выбран для приложения, в книге его нет.'),
+  h('p', {class: 'small muted'}, 'Расчёт идёт по дате из документа, и для большинства людей она подходит без уточнений. Разница возможна у тех, кто родился около полуночи: автор считает дни по истинному солнечному времени, а оно отличается от времени на часах (стр. 10), поэтому карта могла быть соседней.'),
+  h('p', {class: 'small muted'}, 'Если человек родился между 23:00 и 03:00, нужно указать время рождения: приложение покажет обе возможные даты. Этот промежуток выбран приблизительно, в книге его нет. Само солнечное время приложение не вычисляет.'),
   h('p', {class: 'small muted'}, 'Личный Духовный Набор целиком приложение не строит: полного правила для него в книге не найдено. Связи по Духовному Набору взяты готовыми из таблиц книги.'));
 
 // ---------- экран 1: быстрый анализ ----------
@@ -145,14 +148,14 @@ function screenHome() {
     const p = people[k], err = errors[k], id = s => `${k}-${s}`;
     const part = (f, label, max, ph) => h('div', {}, h('label', {for: id(f)}, label), h('input', {id: id(f), inputmode: 'numeric', autocomplete: 'off', maxlength: max, placeholder: ph, value: p[f],
       'aria-invalid': err?.field === f ? 'true' : null, 'aria-describedby': err ? id('err') : null,
-      oninput: e => { p[f] = e.target.value; p.sign = null; p.useAlt = p.dateSure = false; }}));
+      oninput: e => { p[f] = e.target.value; p.id = null; p.sign = null; p.useAlt = p.dateSure = false; }}));
     return h('fieldset', {}, h('legend', {}, k === 'a' ? 'Первый человек' : 'Второй человек', k === 'b' && h('span', {class: 'muted small'}, ' · если нужен разбор пары')),
       h('label', {for: id('name')}, 'Имя или метка ', h('span', {class: 'muted small'}, 'можно не заполнять')),
-      h('input', {id: id('name'), autocomplete: 'off', maxlength: 80, value: p.name, oninput: e => { p.name = e.target.value; }}),
+      h('input', {id: id('name'), autocomplete: 'off', maxlength: 80, value: p.name, oninput: e => { p.name = e.target.value; p.id = null; }}),
       h('div', {class: 'field', role: 'group', 'aria-label': 'Дата рождения'}, h('div', {class: 'date'}, part('day', 'День', 2, '14'), part('month', 'Месяц', 2, '6'), part('year', 'Год', 4, '1985'))),
       err && h('p', {class: 'err', id: id('err')}, err.error),
       h('details', {open: !!p.time}, h('summary', {}, 'Родился около полуночи?'), h('p', {class: 'small muted'}, 'Время важно, если человек родился между 23:00 и 03:00: карта могла быть соседней. Если время неизвестно, оставьте пустым.'),
-        h('div', {class: 'time'}, h('label', {for: id('time')}, 'Время рождения'), h('input', {id: id('time'), type: 'time', value: p.time, oninput: e => { p.time = e.target.value; p.useAlt = p.dateSure = false; }}))));
+        h('div', {class: 'time'}, h('label', {for: id('time')}, 'Время рождения'), h('input', {id: id('time'), type: 'time', value: p.time, oninput: e => { p.time = e.target.value; p.id = null; p.useAlt = p.dateSure = false; }}))));
   };
   const submit = () => {
     errors.a = errors.b = null;
@@ -165,10 +168,11 @@ function screenHome() {
   const clear = () => { people.a = blank(); people.b = blank(); errors.a = errors.b = null; draw(); document.getElementById('a-name').focus(); };
   const ready = ['a', 'b'].filter(calc);
   return ['Быстрый анализ', [h('h1', {tabindex: '-1'}, 'Быстрый анализ'), h('p', {class: 'muted'}, 'Карты человека по дате рождения и связи между двумя людьми.'),
+    savedBlock(),
     ready.length > 0 && h('p', {}, h('a', {href: ready.length > 1 ? '#/pair' : '#/' + ready[0]}, `Вернуться к разбору: ${ready.map(nameOf).join(' и ')}`)),
     // Не <form>: некоторые просмотрщики файлов молча запрещают отправку форм
     h('div', {role: 'form', 'aria-label': 'Даты для разбора', onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); submit(); } }}, block('a'), block('b'), h('div', {class: 'row field'}, h('button', {class: 'primary', type: 'button', onclick: submit}, 'Показать разбор'), h('button', {type: 'button', class: 'link', onclick: clear}, 'Очистить'))),
-    h('p', {class: 'small muted'}, 'Имена и даты никуда не отправляются и не сохраняются: после закрытия страницы они исчезнут.')]];
+    h('p', {class: 'small muted'}, 'Имена и даты никуда не отправляются. Без сохранения они исчезнут после закрытия страницы. Людей, которые нужны часто, можно ', h('a', {href: '#/edit/new'}, 'сохранить на этом устройстве'), '.')]];
 }
 
 // ---------- экран 2: разбор человека ----------
@@ -199,10 +203,10 @@ function screenPerson(k) {
   const r = calc(k); if (!r) return null;
   const c = r.birth.card, t = T().cards[c], g = noteGroups(t), name = nameOf(k);
   const both = !!calc(k === 'a' ? 'b' : 'a');
-  const out = [h('p', {class: 'row'}, both && h('a', {href: '#/pair'}, 'К разбору пары'), h('a', {href: '#/'}, 'Изменить даты')),
+  const out = [people[k].id && saved.length <= TABS && tabs(people[k].id), h('p', {class: 'row'}, both && h('a', {href: '#/pair'}, 'К разбору пары'), h('a', {href: '#/'}, 'Изменить даты')),
     h('h1', {tabindex: '-1', class: 'name'}, name),
     h('div', {class: 'hero'}, playing(c, {big: true}), h('div', {}, h('div', {class: 'muted'}, dateText(r.date), r.hypothetical && ', возможная дата'), h('h2', {}, t.title), born(c), h('div', {class: 'muted'}, prcLine(r)))),
-    shareButton(k), disclaimer(), midnightNote(k, r, draw),
+    h('div', {class: 'row field'}, shareButton(k), saveButton(k)), noteOf(k), disclaimer(), midnightNote(k, r, draw),
     r.joker && note('У Джокера в книге нет Карты Планетного Управления, Жизненного Набора и таблицы связей (стр. 278). Поэтому здесь только его описание.'),
     block(term('birth'), r.birth.page, cardText(c, g))];
   if (!r.joker) {
@@ -220,7 +224,7 @@ function screenPerson(k) {
 const prcText = c => { const t = T().prc[c]; return [t.notes.map(n => note(n)), brief(t), more('Полный текст карты как КПУ', t)]; };
 
 // ---------- «Поделиться»: обычный текст, понятный и тому, кто с темой не знаком ----------
-const shareButton = what => h('p', {}, h('button', {type: 'button', 'aria-haspopup': 'dialog', onclick: () => showShare(what)}, 'Поделиться'));
+const shareButton = what => h('button', {type: 'button', 'aria-haspopup': 'dialog', onclick: () => showShare(what)}, 'Поделиться');
 function showShare(what) {
   const opt = {explain: true, dates: true}, box = h('textarea', {readonly: true, rows: 7, id: 'share-text', 'aria-label': 'Текст для отправки'}), said = h('p', {role: 'status', class: 'small'});
   const fill = () => { box.value = shareText(what === 'pair' ? {pair: engine.pair(calc('a'), calc('b')), a: calc('a'), b: calc('b')} : {person: calc(what)}, {...opt, names: what === 'pair' ? [nameOf('a'), nameOf('b')] : [nameOf(what)]}, file.payload, engine.born); };
@@ -289,9 +293,9 @@ const NO_MEAN = {SAME_DAY: 'Дни рождения совпадают. КПУ �
 function screenPair() {
   const a = calc('a'), b = calc('b'); if (!a || !b) return null;
   const R = {a, b}, res = engine.pair(a, b), N = {a: nameOf('a'), b: nameOf('b')};
-  const head = k => h('div', {class: 'panel'}, h('div', {class: 'who'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'))),
+  const head = k => h('div', {class: 'panel'}, h('div', {class: 'who'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'), !people[k].id && h('div', {}, saveButton(k, true)))),
     midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw), prcNotes(R[k]));
-  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), !res.joker && shareButton('pair'), disclaimer(), h('div', {class: 'duo'}, head('a'), head('b'))];
+  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), !res.joker && h('p', {}, shareButton('pair')), disclaimer(), h('div', {class: 'duo'}, head('a'), head('b'))];
   const title = `${N.a} и ${N.b}`;
   if (res.joker) return [title, [...out, note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.'), limits()], true];
 
@@ -382,7 +386,7 @@ function screenDates() {
   const redo = () => { box.replaceChildren(...[countSteps()].flat(Infinity).filter(Boolean)); };
   const pick = (id, label, values, now, set) => h('div', {}, h('label', {for: id}, label), h('select', {id, onchange: e => { set(+e.target.value); redo(); }}, values.map(([v, t]) => h('option', {value: v, selected: v === now}, t))));
   const days = engine.born;
-  return ['Даты и карты', [h('h1', {tabindex: '-1'}, 'Даты и карты'), h('p', {class: 'muted'}, 'Введённые люди сохраняются, пока страница открыта: к ним можно вернуться через «Анализ».'),
+  return ['Даты и карты', [h('h1', {tabindex: '-1'}, 'Даты и карты'), h('p', {class: 'muted'}, 'Введённые люди остаются, пока страница открыта: к ним можно вернуться через «Анализ».'),
     block('Кто под какой картой', 11, [['H', 'Черви'], ['C', 'Трефы'], ['D', 'Бубны'], ['S', 'Пики']].map(([s, t]) => h('details', {}, h('summary', {}, h('span', {class: 'suit'}, SUIT[s]), ' ', t), h('ul', {class: 'cards'}, CARDS.filter(c => c.at(-1) === s).map(c => cardRow(c))))),
       h('details', {}, h('summary', {}, 'Джокер'), h('ul', {class: 'cards'}, cardRow('JOKER')))),
     block('Посчитать самостоятельно', null, h('div', {class: 'date two'}, pick('c-day', 'День', Array.from({length: 31}, (_, i) => [i + 1, String(i + 1)]), count.day, v => { count.day = v; }), pick('c-month', 'Месяц', MONTH_NAME.map((t, i) => [i + 1, t]), count.month, v => { count.month = v; })), box),
@@ -426,11 +430,159 @@ const openKey = d => [...$main.querySelectorAll('details')].indexOf(d) + '|' + p
 function keepOpen() { for (const d of $main.querySelectorAll('details')) if (opened.has(openKey(d))) d.open = true; }
 document.addEventListener('toggle', e => { const k = openKey(e.target); if (e.target.open) opened.add(k); else if (e.target.isConnected) opened.delete(k); }, true);
 
+// ---------- сохранённые люди ----------
+const TABS = 6; // столько имён помещается над разбором, дальше удобнее список
+let saved = [], stored = true, draft = null;
+const byName = (x, y) => x.name.localeCompare(y.name, 'ru') || x.created.localeCompare(y.created);
+const dateOf = p => { const [year, month, day] = p.date.split('-').map(Number); return {year, month, day}; };
+const cardOf = p => file.payload.birth.days[p.date.slice(5)];
+async function loadSaved() { try { saved = (await listPeople()).sort(byName); stored = true; } catch { stored = false; } }
+// Сначала база, потом экран: если записать не удалось, на экране не будет обещано лишнее
+async function keepPeople(list) {
+  if (stored) await putPeople(list);
+  for (const p of list) saved = saved.filter(x => x.id !== p.id).concat(p);
+  saved.sort(byName);
+  if (stored) navigator.storage?.persist?.().catch(() => {});
+}
+function slotOf(p) {
+  const d = dateOf(p), s = {id: p.id, name: p.name, day: String(d.day), month: String(d.month), year: String(d.year), time: p.time, sign: p.sign, useAlt: p.useAlt, dateSure: p.dateSure};
+  try { analyse(s); } catch { s.sign = null; } // знак из копии не подходит к дате: выбрать его нужно заново
+  return s;
+}
+function openSaved(first, second) {
+  people.a = slotOf(first); people.b = second ? slotOf(second) : blank();
+  errors.a = errors.b = null; direction = 'ab'; scrolls.clear(); opened.clear(); go(second ? '#/pair' : '#/a');
+}
+// Выбранный знак или дата около полуночи запоминаются вместе с человеком
+function remember(k) {
+  const s = people[k], p = saved.find(x => x.id === s.id); if (!p) return;
+  keepPeople([{...p, sign: s.sign, useAlt: s.useAlt, dateSure: s.dateSure, updated: new Date().toISOString()}]).catch(failed);
+}
+const tabs = current => h('div', {class: 'tabs', role: 'group', 'aria-label': 'Сохранённые люди'}, saved.map(p => h('button', {type: 'button', class: 'tab', 'aria-pressed': current ? String(p.id === current) : null, 'data-key': 'tab' + p.id, onclick: () => openSaved(p)},
+  h('span', {class: 'cut'}, p.name), h('span', {class: 'small'}, suited(cardOf(p))))));
+const viewerNote = () => !stored && note('В этом просмотре браузер не разрешает хранить записи: после закрытия страницы список людей исчезнет. Чтобы он остался, нужно открыть приложение на сайте или скачать файл и открыть его в браузере.');
+function savedBlock() {
+  if (!saved.length) return null;
+  const few = saved.length <= TABS, pick = {a: saved[0].id, b: saved[1]?.id}, get = id => saved.find(p => p.id === id);
+  const choose = (k, label) => h('div', {}, h('label', {for: 'pair-' + k}, label), h('select', {id: 'pair-' + k, onchange: e => { pick[k] = e.target.value; }}, saved.map(p => h('option', {value: p.id, selected: p.id === pick[k]}, p.name))));
+  return block('Сохранённые люди', null, few ? tabs() : h('p', {}, h('a', {href: '#/people'}, `Открыть список: ${saved.length}`)),
+    saved.length === 2 && h('p', {}, h('button', {type: 'button', onclick: () => openSaved(...saved)}, h('span', {class: 'name'}, `Разбор пары: ${saved[0].name} и ${saved[1].name}`))),
+    saved.length > 2 && h('details', {}, h('summary', {}, 'Разбор пары из списка'), h('div', {class: 'date two'}, choose('a', 'Первый'), choose('b', 'Второй')),
+      h('p', {}, h('button', {type: 'button', onclick: () => { if (pick.a === pick.b) { $live.textContent = 'Нужны два разных человека'; document.getElementById('pair-b').focus(); return; } openSaved(get(pick.a), get(pick.b)); }}, 'Показать пару'))));
+}
+function saveButton(k, small) {
+  const s = people[k];
+  if (s.id) return h('a', {class: 'btn', href: '#/edit/' + s.id}, 'Изменить запись');
+  return h('button', {type: 'button', class: small ? 'link' : null, onclick: () => go('#/edit/' + k)}, small ? 'Сохранить' : 'Сохранить человека');
+}
+const noteOf = k => { const p = saved.find(x => x.id === people[k].id); return p?.note && note(h('p', {}, h('strong', {}, 'Личная заметка. '), h('span', {class: 'name pre'}, p.note))); };
+
+function screenEdit(key) {
+  const slot = key === 'a' || key === 'b' ? people[key] : null, old = saved.find(p => p.id === key);
+  if (!old && !slot && key !== 'new') return null;
+  if (!draft) {
+    const s = slot ?? (old ? slotOf(old) : blank());
+    draft = {name: s.name, day: s.day, month: s.month, year: s.year, time: s.time, note: old?.note ?? '', err: null, sure: false};
+  }
+  const f = draft, bad = name => ({'aria-invalid': f.err?.field === name ? 'true' : null, 'aria-describedby': f.err ? 'e-err' : null});
+  const input = (name, attrs) => h('input', {id: 'e-' + name, autocomplete: 'off', value: f[name], oninput: e => { f[name] = e.target.value; }, ...bad(name), ...attrs});
+  const part = (name, label, max, ph) => h('div', {}, h('label', {for: 'e-' + name}, label), input(name, {inputmode: 'numeric', maxlength: max, placeholder: ph}));
+  const fail = err => { f.err = err; draw(); document.getElementById('e-' + err.field)?.focus(); $live.textContent = err.error; };
+  const save = async () => {
+    f.err = null; const r = parseDate(f.day, f.month, f.year);
+    if (!f.name.trim()) return fail({field: 'name', error: 'Нужно имя или метка, чтобы найти человека в списке.'});
+    if (r.error) return fail(r);
+    if (!old && saved.length >= PEOPLE_MAX) return fail({field: 'name', error: `В списке уже ${PEOPLE_MAX} человек, больше не поместится.`});
+    const two = n => String(n).padStart(2, '0'), date = `${r.date.year}-${two(r.date.month)}-${two(r.date.day)}`, now = new Date().toISOString();
+    // Выбор знака и даты относится к прежней дате и времени: если они изменились, выбирать нужно заново
+    const from = old ?? (slot && {date: `${slot.year}-${two(+slot.month)}-${two(+slot.day)}`, time: slot.time, sign: slot.sign, useAlt: slot.useAlt, dateSure: slot.dateSure});
+    const kept = from && from.date === date && from.time === f.time ? from : {sign: null, useAlt: false, dateSure: false};
+    const p = {id: old?.id ?? newId(), name: f.name.trim(), date, time: f.time, sign: kept.sign, useAlt: kept.useAlt, dateSure: kept.dateSure, note: f.note.trim(), created: old?.created ?? now, updated: now};
+    try { await keepPeople([p]); } catch (e) { console.error(e); return fail({field: 'name', error: 'Записать не получилось: браузер не дал места. Запись не сохранена.'}); }
+    for (const k of ['a', 'b']) if (people[k].id === p.id) people[k] = slotOf(p);
+    if (slot) people[key] = slotOf(p);
+    go(!slot ? '#/people' : calc('a') && calc('b') ? '#/pair' : '#/' + key); $live.textContent = 'Сохранено: ' + p.name;
+  };
+  const remove = async () => {
+    try { if (stored) await deletePerson(old.id); } catch (e) { return failed(e); }
+    saved = saved.filter(p => p.id !== old.id); for (const k of ['a', 'b']) if (people[k].id === old.id) people[k] = blank();
+    go('#/people'); $live.textContent = 'Удалено: ' + old.name;
+  };
+  return [old ? 'Изменить запись' : 'Новый человек', [h('h1', {tabindex: '-1'}, old ? 'Изменить запись' : 'Новый человек'), viewerNote(),
+    h('div', {role: 'form', 'aria-label': 'Запись о человеке', onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); save(); } }},
+      h('div', {class: 'field'}, h('label', {for: 'e-name'}, 'Имя или метка'), input('name', {maxlength: NAME_MAX})),
+      h('div', {class: 'field', role: 'group', 'aria-label': 'Дата рождения'}, h('div', {class: 'date'}, part('day', 'День', 2, '14'), part('month', 'Месяц', 2, '6'), part('year', 'Год', 4, '1985'))),
+      f.err && h('p', {class: 'err', id: 'e-err'}, f.err.error),
+      h('div', {class: 'field time'}, h('label', {for: 'e-time'}, 'Время рождения'), input('time', {type: 'time'})), h('p', {class: 'small muted'}, 'Нужно, только если человек родился между 23:00 и 03:00.'),
+      h('div', {class: 'field'}, h('label', {for: 'e-note'}, 'Личная заметка ', h('span', {class: 'muted small'}, 'можно не заполнять')), h('textarea', {id: 'e-note', rows: 3, maxlength: NOTE_MAX, value: f.note, oninput: e => { f.note = e.target.value; }})),
+      h('div', {class: 'row field'}, h('button', {type: 'button', class: 'primary', onclick: save}, 'Сохранить'), h('button', {type: 'button', class: 'link', onclick: goBack}, 'Отмена'))),
+    old && block('Удаление', null, f.sure ? [h('p', {}, 'Запись и заметка исчезнут с этого устройства. Вернуть их можно будет только из резервной копии.'), h('div', {class: 'row'}, h('button', {type: 'button', class: 'danger', 'data-key': 'del', onclick: remove}, 'Удалить навсегда'), h('button', {type: 'button', onclick: () => { f.sure = false; draw(); }}, 'Оставить'))]
+      : h('button', {type: 'button', 'data-key': 'del', onclick: () => { f.sure = true; draw(); }}, 'Удалить запись'))]];
+}
+
+const many = (n, one, few, lots) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : lots}`;
+const records = n => many(n, 'запись', 'записи', 'записей');
+let query = '';
+function backupBlock() {
+  const box = h('div', {'aria-live': 'polite'}), say = (...kids) => box.replaceChildren(...kids.flat(Infinity).filter(Boolean));
+  if (!stored) return null;
+  const download = async () => {
+    const url = URL.createObjectURL(new Blob([await makeBackup(saved)], {type: 'application/json'}));
+    const d = new Date(), two = n => String(n).padStart(2, '0');
+    h('a', {href: url, download: `love-cards-people-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.json`}).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say(h('p', {}, `Файл копии передан браузеру, в нём ${records(saved.length)}. Обычно он попадает в папку «Загрузки».`));
+  };
+  const restore = async e => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    try {
+      if (f.size > PEOPLE_MAX_BYTES) throw Error('Копия не принята: файл слишком большой');
+      const x = await parseBackup(await f.text()), m = mergePeople(saved, x.people), d = new Date(x.created);
+      if (saved.length + m.added > PEOPLE_MAX) throw Error('Копия не принята: вместе с ней записей станет слишком много');
+      const facts = [m.added && `Добавится: ${m.added}.`, m.updated && `Заменится более свежей: ${m.updated}.`, m.kept && `Здесь запись новее, она останется: ${m.kept}.`, m.same && `Уже есть без изменений: ${m.same}.`].filter(Boolean).join(' ');
+      const about = h('p', {}, `Копия от ${d.getDate()} ${MONTH[d.getMonth()]} ${d.getFullYear()}, в ней ${records(x.people.length)}. ${facts}`);
+      if (!m.put.length) return say(about, h('p', {}, 'Менять нечего.'));
+      const apply = async () => {
+        try { await keepPeople(m.put); } catch (err) { console.error(err); return say(h('p', {class: 'err'}, 'Записать не получилось. Прежний список остался на месте.')); }
+        for (const k of ['a', 'b']) { const p = saved.find(q => q.id === people[k].id); if (p) people[k] = slotOf(p); }
+        draw(); $live.textContent = `Готово, в списке ${records(saved.length)}`;
+      };
+      say(about, h('p', {class: 'small muted'}, 'Никто из списка не удалится.'), h('div', {class: 'row'}, h('button', {type: 'button', class: 'primary', onclick: apply}, 'Восстановить'), h('button', {type: 'button', onclick: () => say()}, 'Отмена')));
+    } catch (err) { say(h('p', {class: 'err'}, `${err.message}. Прежний список остался на месте.`)); }
+  };
+  const state = h('p', {class: 'small muted'});
+  Promise.resolve(navigator.storage?.persisted?.()).then(yes => { state.textContent = yes ? 'Браузер обещал не удалять записи сам.' : 'Браузер не обещал хранить записи всегда: при нехватке места или очистке данных они могут пропасть. Поэтому нужна копия.'; }).catch(() => {});
+  return block('Резервная копия', null, h('p', {}, 'Список хранится только на этом устройстве. Копия нужна, чтобы не потерять его и чтобы перенести на другое.'), state,
+    saved.length > 0 && [h('p', {}, h('button', {type: 'button', onclick: () => download().catch(failed)}, 'Сохранить копию')), h('p', {class: 'small muted'}, 'В файле имена, даты рождения и заметки без шифрования. Его лучше не пересылать посторонним.')],
+    h('div', {class: 'field'}, h('label', {for: 'people-file'}, 'Восстановить из копии'), h('input', {id: 'people-file', type: 'file', accept: '.json,application/json', onchange: restore})), box);
+}
+function screenPeople() {
+  const list = h('ul', {class: 'cards people'}), text = p => { const d = dateOf(p), two = n => String(n).padStart(2, '0'); return [p.name, dateText(d), `${two(d.day)}.${two(d.month)}.${d.year}`, spoken(cardOf(p)), glyph(cardOf(p)), p.note].join(' ').toLowerCase(); };
+  const fill = () => {
+    const hits = saved.filter(p => text(p).includes(query.trim().toLowerCase()));
+    list.replaceChildren(...(hits.length ? hits.map(p => h('li', {}, playing(cardOf(p), {link: false}), h('div', {}, h('strong', {class: 'name'}, p.name), h('div', {class: 'muted'}, dateText(dateOf(p))), p.note && h('div', {class: 'small muted cut2'}, p.note),
+      h('div', {class: 'row'}, h('button', {type: 'button', class: 'link', 'aria-label': 'Разбор: ' + p.name, onclick: () => openSaved(p)}, 'Разбор'), h('a', {href: '#/edit/' + p.id, 'aria-label': 'Изменить: ' + p.name}, 'Изменить'))))) : [h('li', {}, 'Никого не нашлось.')]));
+  };
+  fill();
+  return ['Люди', [h('h1', {tabindex: '-1'}, 'Люди'), viewerNote(), saved.length ? null : h('p', {class: 'muted'}, 'Здесь появятся сохранённые люди. Дату достаточно ввести один раз, потом разбор открывается одним нажатием.'),
+    h('p', {}, h('a', {class: 'btn', href: '#/edit/new'}, 'Добавить человека')),
+    saved.length > TABS && h('div', {class: 'field'}, h('label', {for: 'people-find'}, 'Найти по имени, дате или карте'), h('input', {id: 'people-find', type: 'search', autocomplete: 'off', value: query, oninput: e => { query = e.target.value; fill(); }})),
+    saved.length > 0 && list, backupBlock()]];
+}
+// Список мог измениться в другом окне
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !file || !stored) return;
+  const was = JSON.stringify(saved); await loadSaved();
+  if (JSON.stringify(saved) !== was && ['', '#/', '#/people'].includes(path())) draw();
+});
+
 // ---------- переходы ----------
 function route() {
   if (!file) return screenNoData();
   const [, a, b] = path().split('/');
   if (a === 'more') return screenMore();
+  if (a === 'people') return screenPeople();
+  if (a === 'edit') return screenEdit(b);
   if (a === 'dates') return screenDates();
   if (a === 'a' || a === 'b') return screenPerson(a);
   if (a === 'pair') return screenPair();
@@ -444,8 +596,8 @@ function draw() {
   const [title, kids, wide] = r;
   document.title = `${title} · Карты любви`; $main.className = wide ? 'wide' : '';
   $main.replaceChildren(...[kids].flat(Infinity).filter(Boolean)); keepOpen();
-  const at = path().startsWith('#/more') ? 'more' : path().startsWith('#/dates') ? 'dates' : 'home';
-  $menu.replaceChildren(...(file ? [['home', '#/', 'Анализ'], ['dates', '#/dates', 'Даты'], ['more', '#/more', 'Ещё']] : []).map(([k, href, t]) => h('a', {href, 'aria-current': k === at ? 'page' : null}, t)));
+  const at = path().startsWith('#/more') ? 'more' : /^#\/(people|edit)/.test(path()) ? 'people' : path().startsWith('#/dates') ? 'dates' : 'home';
+  $menu.replaceChildren(...(file ? [['home', '#/', 'Анализ'], ['people', '#/people', 'Люди'], ['dates', '#/dates', 'Даты'], ['more', '#/more', 'Ещё']] : []).map(([k, href, t]) => h('a', {href, 'aria-current': k === at ? 'page' : null}, t)));
   if (key) document.querySelector(`[data-key="${key}"]`)?.focus({preventScroll: true});
 }
 // Обычно адрес экрана живёт в адресной строке. Во встроенном просмотре файла (на телефоне или
@@ -462,7 +614,7 @@ function goHome() { if (memory) { trail = ['#/']; draw(); } else location.replac
 // «Назад» возвращает на то же место страницы
 const scrolls = new Map(); let here = path(), goingBack = false, clicked = false;
 function arrive(back) {
-  here = path(); draw();
+  here = path(); draft = null; draw();
   $main.querySelector('h1')?.focus({preventScroll: true}); scrollTo(0, back ? scrolls.get(here) ?? 0 : 0);
 }
 addEventListener('scroll', () => scrolls.set(here, scrollY), {passive: true});
@@ -493,6 +645,7 @@ addEventListener('unhandledrejection', e => failed(e.reason));
   const inside = document.getElementById('embedded-data');
   if (inside) { use(await parseData(inside.textContent)); embedded = true; }
   else { try { const x = await load(); if (x) use(await checkData(x)); } catch (e) { console.error(e); } }
+  await loadSaved();
   draw();
   if (!inside && 'serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
 })().catch(e => { $main.replaceChildren(h('h1', {}, 'Приложение не запустилось'), h('p', {class: 'err'}, e.message)); });
