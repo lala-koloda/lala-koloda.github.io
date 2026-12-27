@@ -293,7 +293,7 @@ function screenPair() {
     midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw), prcNotes(R[k]));
   const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), !res.joker && shareButton('pair'), disclaimer(), h('div', {class: 'duo'}, head('a'), head('b'))];
   const title = `${N.a} и ${N.b}`;
-  if (res.joker) return [title, [...out, note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.')], true];
+  if (res.joker) return [title, [...out, note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.'), limits()], true];
 
   const W = {ab: ['a', 'b'], ba: ['b', 'a']};
   // При каких именно знаках возникает совпадение

@@ -1,5 +1,5 @@
 // Оболочка хранится в кэше целиком. Файл данных книги сюда не попадает: он лежит в IndexedDB.
-const CACHE = 'love-cards-shell-3.2.4';
+const CACHE = 'love-cards-shell-3.2.5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'data-check.js', 'version.js', 'share.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   ...['400', '500', '600'].flatMap(w => ['cyrillic', 'latin'].map(s => `fonts/golos-text-${s}-${w}-normal.woff2`))];
 self.addEventListener('install', e => e.waitUntil((async () => {
