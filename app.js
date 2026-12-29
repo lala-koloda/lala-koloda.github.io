@@ -1,8 +1,9 @@
 import {parseData, checkData, MAX_BYTES, CARDS} from './data-check.js';
 import {createEngine, parseDate, countCard, PLANET_STEPS} from './engine.js';
 import {shareText} from './share.js';
-import {PASS_LENGTH, cleanPass, openBook, fetchBook} from './unlock.js';
+import {PASS_LENGTH, cleanPass, openBook, fetchBook, LEIN_FILE} from './unlock.js';
 import {APP_VERSION} from './version.js';
+import {createLeinScreens} from './lein-app.js';
 import {NAME_MAX, NOTE_MAX, PEOPLE_MAX, PEOPLE_MAX_BYTES, newId, makeBackup, parseBackup, mergePeople, listPeople, putPeople, deletePerson} from './people.js';
 
 const $main = document.getElementById('main'), $menu = document.querySelector('.menu'), $live = document.getElementById('live');
@@ -45,10 +46,10 @@ const page = p => h('span', {class: 'page'}, `стр. ${p}`);
 const note = (...kids) => h('div', {class: 'note'}, kids.map(k => typeof k === 'string' ? h('p', {}, k) : k));
 const disclaimer = () => h('p', {class: 'disclaimer'}, file.payload.disclaimer);
 
-function playing(c, {big, link = true} = {}) {
+function playing(c, {big, link = true, to = '#/card/'} = {}) {
   const cls = ['pc', big && 'big', c === 'JOKER' && 'joker', c !== 'JOKER' && 'HD'.includes(c.at(-1)) && 'red'].filter(Boolean).join(' ');
   const inner = c === 'JOKER' ? 'Джокер' : [h('span', {'aria-hidden': 'true'}, c.slice(0, -1)), h('span', {class: 'suit', 'aria-hidden': 'true'}, SUIT[c.at(-1)])];
-  return link ? h('a', {class: cls, href: '#/card/' + c, 'aria-label': `${spoken(c)}, открыть описание`}, inner) : h('span', {class: cls, role: 'img', 'aria-label': spoken(c)}, inner);
+  return link ? h('a', {class: cls, href: to + c, 'aria-label': `${spoken(c)}, открыть описание`}, inner) : h('span', {class: cls, role: 'img', 'aria-label': spoken(c)}, inner);
 }
 // ---------- пояснения терминов ----------
 const $hint = document.getElementById('hint');
@@ -157,6 +158,7 @@ const anchor = (id, el) => { el.id = id; return el; };
 // ---------- экран 1: быстрый анализ ----------
 const errors = {a: null, b: null};
 function screenHome() {
+  const lein = mode === 'lein';
   const block = k => {
     const p = people[k], err = errors[k], id = s => `${k}-${s}`;
     const part = (f, label, max, ph) => h('div', {}, h('label', {for: id(f)}, label), h('input', {id: id(f), inputmode: 'numeric', autocomplete: 'off', maxlength: max, placeholder: ph, value: p[f],
@@ -167,7 +169,7 @@ function screenHome() {
       h('input', {id: id('name'), autocomplete: 'off', maxlength: 80, value: p.name, oninput: e => { p.name = e.target.value; p.id = null; }}),
       h('div', {class: 'field', role: 'group', 'aria-label': 'Дата рождения'}, h('div', {class: 'date'}, part('day', 'День', 2, '14'), part('month', 'Месяц', 2, '6'), part('year', 'Год', 4, '1985'))),
       err && h('p', {class: 'err', id: id('err')}, err.error),
-      h('details', {open: !!p.time}, h('summary', {}, 'Родился около полуночи?'), h('p', {class: 'small muted'}, 'Время важно, если человек родился между 23:00 и 03:00: карта могла быть соседней. Если время неизвестно, оставьте пустым.'),
+      !lein && h('details', {open: !!p.time}, h('summary', {}, 'Родился около полуночи?'), h('p', {class: 'small muted'}, 'Время важно, если человек родился между 23:00 и 03:00: карта могла быть соседней. Если время неизвестно, оставьте пустым.'),
         h('div', {class: 'time'}, h('label', {for: id('time')}, 'Время рождения'), h('input', {id: id('time'), type: 'time', value: p.time, oninput: e => { p.time = e.target.value; p.id = null; p.useAlt = p.dateSure = false; }}))));
   };
   const submit = () => {
@@ -175,14 +177,14 @@ function screenHome() {
     const check = k => { const r = parseDate(people[k].day, people[k].month, people[k].year); if (r.error) errors[k] = r; };
     check('a'); if (!isBlank(people.b)) check('b');
     const bad = errors.a ? 'a' : errors.b ? 'b' : null;
-    if (!bad) { direction = 'ab'; scrolls.clear(); opened.clear(); go(isBlank(people.b) ? '#/a' : '#/pair'); return; }
+    if (!bad) { direction = 'ab'; scrolls.clear(); opened.clear(); Lein.reset(); go(at(isBlank(people.b) ? 'a' : 'pair')); return; }
     draw(); document.getElementById(`${bad}-${errors[bad].field}`).focus(); $live.textContent = errors[bad].error;
   };
   const clear = () => { people.a = blank(); people.b = blank(); errors.a = errors.b = null; draw(); document.getElementById('a-name').focus(); };
   const ready = ['a', 'b'].filter(calc);
-  return ['Быстрый анализ', [h('h1', {tabindex: '-1'}, 'Быстрый анализ'), h('p', {class: 'muted'}, 'Карты человека по дате рождения и связи между двумя людьми.'),
+  return ['Быстрый анализ', [authors(), h('h1', {tabindex: '-1'}, 'Быстрый анализ'), h('p', {class: 'muted'}, lein ? 'По книге Арне Лейна: портрет дня и связи между двумя людьми.' : 'Карты человека по дате рождения и связи между двумя людьми.'),
     savedBlock(),
-    ready.length > 0 && h('p', {}, h('a', {href: ready.length > 1 ? '#/pair' : '#/' + ready[0]}, `Вернуться к разбору: ${ready.map(nameOf).join(' и ')}`)),
+    ready.length > 0 && h('p', {}, h('a', {href: at(ready.length > 1 ? 'pair' : ready[0])}, `Вернуться к разбору: ${ready.map(nameOf).join(' и ')}`)),
     // Не <form>: некоторые просмотрщики файлов молча запрещают отправку форм
     h('div', {role: 'form', 'aria-label': 'Даты для разбора', onkeydown: e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); submit(); } }}, block('a'), block('b'), h('div', {class: 'row field'}, h('button', {class: 'primary', type: 'button', onclick: submit}, 'Показать разбор'), h('button', {type: 'button', class: 'link', onclick: clear}, 'Очистить'))),
     h('p', {class: 'small muted'}, 'Имена и даты никуда не отправляются. Без сохранения они исчезнут после закрытия страницы. Людей, которые нужны часто, можно ', h('a', {href: '#/edit/new'}, 'сохранить на этом устройстве'), '.')]];
@@ -218,7 +220,7 @@ function screenPerson(k) {
   const r = calc(k); if (!r) return null;
   const c = r.birth.card, t = T().cards[c], g = noteGroups(t), name = nameOf(k);
   const both = !!calc(k === 'a' ? 'b' : 'a');
-  const out = [people[k].id && saved.length <= TABS && tabs(people[k].id), h('p', {class: 'row'}, both && h('a', {href: '#/pair'}, 'К разбору пары'), h('a', {href: '#/'}, 'Изменить даты')),
+  const out = [people[k].id && saved.length <= TABS && tabs(people[k].id), h('p', {class: 'row'}, both && h('a', {href: '#/pair'}, 'К разбору пары'), h('a', {href: '#/'}, 'Изменить даты')), authors(),
     h('h1', {tabindex: '-1', class: 'name'}, name),
     h('div', {class: 'hero'}, playing(c, {big: true}), h('div', {}, h('div', {class: 'muted'}, dateText(r.date), r.hypothetical && ', возможная дата'), h('h2', {}, t.title), born(c), h('div', {class: 'muted'}, prcLine(r)))),
     h('div', {class: 'row field'}, shareButton(k), saveButton(k)), noteOf(k), disclaimer(), midnightNote(k, r, draw),
@@ -263,7 +265,7 @@ function screenCard(c) {
   const g = noteGroups(t), p = file.payload;
   const day = Object.keys(p.birth.days).find(d => p.birth.days[d] === c), [month, dd] = day.split('-').map(Number);
   const r = engine.person({day: dd, month, year: 2000});
-  return [spoken(c), [h('p', {}, h('button', {type: 'button', class: 'link', onclick: goBack}, 'Назад')),
+  return [spoken(c), [h('p', {}, h('button', {type: 'button', class: 'link', onclick: goBack}, 'Назад')), authors(),
     h('div', {class: 'hero'}, playing(c, {big: true, link: false}), h('div', {}, h('h1', {tabindex: '-1'}, t.title), born(c))), disclaimer(),
     block('Как Карта Рождения', null, cardText(c, g)), c !== 'JOKER' && [block('Как Карта Планетного Управления', null, prcText(c)), frameBlock(c, r.frame, g.frame), lifeBlock(r.life, g.life)]]];
 }
@@ -314,7 +316,7 @@ function screenPair() {
   const a = calc('a'), b = calc('b'); if (!a || !b) return null;
   const R = {a, b}, res = engine.pair(a, b), N = {a: nameOf('a'), b: nameOf('b')};
   const head = k => h('div', {class: 'panel'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'small muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {class: 'small'}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'), h('div', {}, saveButton(k, true))));
-  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), h('div', {class: 'heads'}, head('a'), head('b')),
+  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), authors(), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), h('div', {class: 'heads'}, head('a'), head('b')),
     ['a', 'b'].map(k => [midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw), prcNotes(R[k])])];
   const title = `${N.a} и ${N.b}`;
   if (res.joker) return [title, [...out, disclaimer(), note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.'), limits()], true];
@@ -448,11 +450,14 @@ function screenMore() {
 async function unlock(pass) {
   const x = await parseData(await openBook(await fetchBook(), pass));
   await store(x); use(x);
+  // Тем же паролем сразу открывается и Лейн. Если не вышло, приложение спросит ещё раз при открытии Лейна
+  try { await unlockLein(pass); } catch (e) { console.info('Лейн не открыт:', e.message); }
   navigator.storage?.persist?.().catch(() => {});
 }
+async function unlockLein(pass) { await Lein.accept(await openBook(await fetchBook(LEIN_FILE), pass)); }
 const onApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const asApp = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-function screenNoData() {
+function passwordForm(open) {
   const err = h('p', {class: 'err', id: 'pass-err', role: 'alert'}), button = h('button', {type: 'button', class: 'primary', onclick: () => enter()}, 'Открыть');
   const input = h('input', {id: 'pass', type: 'text', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', maxlength: 60, 'aria-describedby': 'pass-err pass-help', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); enter(); } }});
   const fail = t => { err.textContent = t; input.setAttribute('aria-invalid', 'true'); input.focus(); };
@@ -463,15 +468,18 @@ function screenNoData() {
     if (/[^a-z0-9]/.test(pass)) return fail('В пароле только латинские буквы и цифры. Возможно, включена русская клавиатура.');
     if (pass.length !== PASS_LENGTH) return fail(`В пароле ${PASS_LENGTH} букв и цифр, сейчас введено ${pass.length}.`);
     button.disabled = true; button.textContent = 'Открываю книгу…'; $live.textContent = 'Открываю книгу';
-    try { await unlock(pass); draw(); $main.querySelector('h1')?.focus({preventScroll: true}); scrollTo(0, 0); $live.textContent = 'Готово'; }
+    try { await open(pass); draw(); $main.querySelector('h1')?.focus({preventScroll: true}); scrollTo(0, 0); $live.textContent = 'Готово'; }
     catch (e) { console.warn(e); button.disabled = false; button.textContent = 'Открыть'; fail(`${e.message}.`); }
   }
+  if (!(isSecureContext && crypto.subtle)) return h('p', {}, 'Вход по паролю работает только по адресу, который начинается с https.');
+  return h('div', {}, h('div', {class: 'field'}, h('label', {for: 'pass'}, 'Пароль'), input), h('p', {class: 'small muted', id: 'pass-help'}, 'Дефисы и большие буквы не важны.'), err, h('p', {}, button));
+}
+function screenNoData() {
   const locked = isSecureContext && crypto.subtle;
   return ['Вход', [h('h1', {tabindex: '-1'}, 'Карты любви'),
     onApple && !asApp && note(h('p', {}, h('strong', {}, 'На iPhone сначала нужен значок. '), 'В Safari: «Поделиться», затем «На экран „Домой“». Пароль лучше вводить уже там: у значка своё отдельное хранилище, и введённое здесь туда не попадёт.')),
-    locked ? [h('p', {}, 'Пароль нужен один раз на этом устройстве. Потом приложение открывается сразу, даже без интернета.'),
-      h('div', {class: 'field'}, h('label', {for: 'pass'}, 'Пароль'), input), h('p', {class: 'small muted', id: 'pass-help'}, 'Дефисы и большие буквы не важны.'), err, h('p', {}, button)]
-      : h('p', {}, 'Вход по паролю работает только по адресу, который начинается с https.'),
+    locked && h('p', {}, 'Пароль нужен один раз на этом устройстве. Потом приложение открывается сразу, даже без интернета.'),
+    passwordForm(unlock),
     h('details', {open: !locked}, h('summary', {}, 'Открыть из файла'), h('p', {}, 'Запасной путь, если есть файл love-cards-data-1.1.0.json.'), dataForm(() => draw()))]];
 }
 
@@ -483,7 +491,7 @@ function use(x) { file = x; engine = createEngine(x.payload); }
 
 // Раскрытые разделы остаются раскрытыми, когда возвращаешься на экран
 const opened = new Set();
-const openKey = d => [...$main.querySelectorAll('details')].indexOf(d) + '|' + path() + '|' + (path() === '#/pair' ? direction : '');
+const openKey = d => [...$main.querySelectorAll('details')].indexOf(d) + '|' + path() + '|' + (path() === '#/pair' ? direction : path() === '#/l/pair' ? Lein.direction() : '');
 function keepOpen() { for (const d of $main.querySelectorAll('details')) if (opened.has(openKey(d))) d.open = true; }
 document.addEventListener('toggle', e => { const k = openKey(e.target); if (e.target.open) opened.add(k); else if (e.target.isConnected) opened.delete(k); }, true);
 
@@ -508,7 +516,7 @@ function slotOf(p) {
 }
 function openSaved(first, second) {
   people.a = slotOf(first); people.b = second ? slotOf(second) : blank();
-  errors.a = errors.b = null; direction = 'ab'; scrolls.clear(); opened.clear(); go(second ? '#/pair' : '#/a');
+  errors.a = errors.b = null; direction = 'ab'; Lein.reset(); scrolls.clear(); opened.clear(); go(at(second ? 'pair' : 'a'));
 }
 // Выбранный знак или дата около полуночи запоминаются вместе с человеком
 function remember(k) {
@@ -558,7 +566,7 @@ function screenEdit(key) {
     try { await keepPeople([p]); } catch (e) { console.error(e); return fail({field: 'name', error: 'Записать не получилось: браузер не дал места. Запись не сохранена.'}); }
     for (const k of ['a', 'b']) if (people[k].id === p.id) people[k] = slotOf(p);
     if (slot) people[key] = slotOf(p);
-    go(!slot ? '#/people' : calc('a') && calc('b') ? '#/pair' : '#/' + key); $live.textContent = 'Сохранено: ' + p.name;
+    go(!slot ? '#/people' : at(calc('a') && calc('b') ? 'pair' : key)); $live.textContent = 'Сохранено: ' + p.name;
   };
   const remove = async () => {
     try { if (stored) await deletePerson(old.id); } catch (e) { return failed(e); }
@@ -633,10 +641,34 @@ document.addEventListener('visibilitychange', async () => {
   if (JSON.stringify(saved) !== was && ['', '#/', '#/people'].includes(path())) draw();
 });
 
+// ---------- авторы ----------
+// Кэмп и Лейн не смешиваются: у каждого свои экраны, переключатель ведёт на такой же экран другого автора
+let mode = 'camp';
+try { if (localStorage.getItem('love-cards-mode') === 'lein') mode = 'lein'; } catch { /* просмотр без хранилища */ }
+function setMode(m) { mode = m; try { localStorage.setItem('love-cards-mode', m); } catch { /* не запомнится */ } }
+const at = page => (mode === 'lein' ? '#/l/' : '#/') + page;
+const CAMP_PAGES = ['', 'a', 'b', 'pair', 'card', 'dates'];
+function authors() {
+  const [, first, ...rest] = path().split('/'), here = first === 'l' ? rest : [first ?? '', ...rest];
+  const to = m => {
+    let [page = '', arg] = here;
+    if (m === 'lein') { if (page === 'dates') page = 'cards'; if (page === 'more') page = 'help'; return '#/l' + (page ? '/' + page : '') + (arg ? '/' + arg : ''); }
+    if (page === 'cards') page = 'dates'; if (page === 'help') page = 'more'; return '#/' + page + (arg ? '/' + arg : '');
+  };
+  return h('div', {class: 'authors', role: 'group', 'aria-label': 'Чья книга'}, [['camp', 'Кэмп'], ['lein', 'Лейн']].map(([m, t]) =>
+    h('button', {type: 'button', 'aria-pressed': String(mode === m), 'data-key': 'author-' + m, onclick: () => { if (mode !== m) { const next = to(m); setMode(m); go(next); $live.textContent = 'Книга: ' + t; } }}, t)));
+}
+const Lein = createLeinScreens({h, note, block, chips, anchor, dateText, nameOf, people, parseDate, suited, spoken, glyph, playing, MONTH, MONTH_SHORT,
+  authors, saveButton, noteOf, keepOpen, goBack, draw: () => draw(), home: () => screenHome(), say: t => { $live.textContent = t; },
+  tabsFor: k => people[k].id && saved.length <= TABS && tabs(people[k].id),
+  passwordForm: () => passwordForm(unlockLein)});
+
 // ---------- переходы ----------
 function route() {
   if (!file) return screenNoData();
-  const [, a, b] = path().split('/');
+  const [, a, b, c] = path().split('/');
+  if (a === 'l') { if (mode !== 'lein') setMode('lein'); return Lein.route(b ?? '', decodeURIComponent(c ?? '')); }
+  if (CAMP_PAGES.includes(a ?? '') && mode !== 'camp') setMode('camp');
   if (a === 'more') return screenMore();
   if (a === 'people') return screenPeople();
   if (a === 'edit') return screenEdit(b);
@@ -653,8 +685,9 @@ function draw() {
   const [title, kids, wide] = r;
   document.title = `${title} · Карты любви`; $main.className = wide ? 'wide' : '';
   $main.replaceChildren(...[kids].flat(Infinity).filter(Boolean)); keepOpen();
-  const at = path().startsWith('#/more') ? 'more' : /^#\/(people|edit)/.test(path()) ? 'people' : path().startsWith('#/dates') ? 'dates' : 'home';
-  $menu.replaceChildren(...(file ? [['home', '#/', 'Анализ'], ['people', '#/people', 'Люди'], ['dates', '#/dates', 'Даты'], ['more', '#/more', 'Ещё']] : []).map(([k, href, t]) => h('a', {href, 'aria-current': k === at ? 'page' : null}, t)));
+  const where = /^#\/(more|l\/help)/.test(path()) ? 'more' : /^#\/(people|edit)/.test(path()) ? 'people' : /^#\/(dates|l\/card)/.test(path()) ? 'dates' : 'home';
+  const lein = mode === 'lein', menu = [['home', lein ? '#/l' : '#/', 'Анализ'], ['people', '#/people', 'Люди'], lein ? ['dates', '#/l/cards', 'Карты'] : ['dates', '#/dates', 'Даты'], lein ? ['more', '#/l/help', 'Пояснения'] : ['more', '#/more', 'Ещё']];
+  $menu.replaceChildren(...(file ? menu : []).map(([k, href, t]) => h('a', {href, 'aria-current': k === where ? 'page' : null}, t)));
   if (key) document.querySelector(`[data-key="${key}"]`)?.focus({preventScroll: true});
 }
 // Обычно адрес экрана живёт в адресной строке. Во встроенном просмотре файла (на телефоне или
@@ -703,6 +736,9 @@ addEventListener('unhandledrejection', e => failed(e.reason));
   if (inside) { use(await parseData(inside.textContent)); embedded = true; }
   else { try { const x = await load(); if (x) use(await checkData(x)); } catch (e) { console.error(e); } }
   await loadSaved();
-  draw();
+  // Приложение открывают со значка: возвращаемся к той книге, которую читали в прошлый раз
+  if (mode === 'lein' && !memory && !location.hash) history.replaceState(null, '', '#/l');
+  if (mode === 'lein' && memory) trail = ['#/l'];
+  here = path(); draw();
   if (!inside && 'serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
 })().catch(e => { $main.replaceChildren(h('h1', {}, 'Приложение не запустилось'), h('p', {class: 'err'}, e.message)); });

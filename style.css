@@ -148,3 +148,11 @@ details.one>summary h3{display:inline}
 @keyframes show{from{opacity:0;transform:translateY(4px)}}
 .hero{flex-wrap:wrap}.hero>div{flex:1 1 9rem;min-width:0}
 .cards li>div,.cards .term{overflow-wrap:anywhere;min-width:0}.cards .term{max-width:100%}.row>a,.row>button{min-width:0;overflow-wrap:anywhere}
+
+/* ---------- Кэмп | Лейн ---------- */
+.authors{display:grid;grid-template-columns:1fr 1fr;max-width:16rem;margin:.25rem 0 1rem;border:1px solid var(--muted);border-radius:99px;padding:2px;gap:2px;background:var(--panel)}
+.authors button{border:0;min-height:2.75rem;padding:.3rem .5rem;min-width:0}
+.deck{display:grid;grid-template-columns:repeat(auto-fill,minmax(3.5rem,1fr));gap:.6rem}.deck .pc{width:100%}
+.datelist{list-style:none;padding:0}.datelist li{padding:.4rem 0;border-top:1px solid var(--line)}
+dl dt{margin-top:.75rem}dl dd{margin:.15rem 0 0}
+.text h3 .page,summary .page{font-family:Golos,system-ui,sans-serif;font-weight:400}
