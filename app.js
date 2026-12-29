@@ -34,6 +34,7 @@ const cap1 = s => s[0].toUpperCase() + s.slice(1);
 const cap = s => s[0] + s.slice(1).toLowerCase();
 const PLANET = {MOON: 'Луна', SUN: 'Солнце', MERCURY: 'Меркурий', VENUS: 'Венера', MARS: 'Марс', JUPITER: 'Юпитер', SATURN: 'Сатурн', URANUS: 'Уран', NEPTUNE: 'Нептун', PLUTO: 'Плутон', REWARD: 'Космическая Награда', LESSON: 'Космический Урок'};
 const IDX = {attraction: 'Привлекательность', tension: 'Напряжённость', compatibility: 'Совместимость'};
+const SOFT = {attraction: 'Привле\u00adкатель\u00adность', tension: 'Напря\u00adжённость', compatibility: 'Совмес\u00adтимость'};
 const IDX_OF = {attraction: 'привлекательности', tension: 'напряжённости', compatibility: 'совместимости'};
 const MONTH = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const MONTH_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
@@ -142,6 +143,17 @@ const limits = (...kids) => block('Источники и ограничения'
   h('p', {class: 'small muted'}, 'Если человек родился между 23:00 и 03:00, нужно указать время рождения: приложение покажет обе возможные даты. Этот промежуток выбран приблизительно, в книге его нет. Само солнечное время приложение не вычисляет.'),
   h('p', {class: 'small muted'}, 'Личный Духовный Набор целиком приложение не строит: полного правила для него в книге не найдено. Связи по Духовному Набору взяты готовыми из таблиц книги.'));
 
+// Быстрый переход по длинному разбору. Без адресов с «#»: они заняты переходами между экранами
+function jumpTo(id) {
+  const to = document.getElementById(id), bar = $main.querySelector('.jump'), head = to?.querySelector('h2');
+  if (!to) return;
+  const over = bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0;
+  scrollTo(0, to.getBoundingClientRect().top + scrollY - over);
+  if (head) { head.tabIndex = -1; head.focus({preventScroll: true}); }
+}
+const chips = list => h('div', {class: 'chips'}, list.map(([id, t]) => h('button', {type: 'button', 'data-key': 'go-' + id, onclick: () => jumpTo(id)}, t)));
+const anchor = (id, el) => { el.id = id; return el; };
+
 // ---------- экран 1: быстрый анализ ----------
 const errors = {a: null, b: null};
 function screenHome() {
@@ -211,15 +223,16 @@ function screenPerson(k) {
     h('div', {class: 'hero'}, playing(c, {big: true}), h('div', {}, h('div', {class: 'muted'}, dateText(r.date), r.hypothetical && ', возможная дата'), h('h2', {}, t.title), born(c), h('div', {class: 'muted'}, prcLine(r)))),
     h('div', {class: 'row field'}, shareButton(k), saveButton(k)), noteOf(k), disclaimer(), midnightNote(k, r, draw),
     r.joker && note('У Джокера в книге нет Карты Планетного Управления, Жизненного Набора и таблицы связей (стр. 278). Поэтому здесь только его описание.'),
-    block(term('birth'), r.birth.page, cardText(c, g))];
+    !r.joker && h('nav', {class: 'jump', 'aria-label': 'По разбору'}, chips([['s-card', 'Карта'], ['s-prc', 'КПУ'], ['s-karma', 'Кармы'], ['s-life', 'Набор']])),
+    anchor('s-card', block(term('birth'), r.birth.page, cardText(c, g)))];
   if (!r.joker) {
     const s = r.prc;
     const list = s.options.flatMap(o => o.cards.map(x => ({...x, sign: o.sign})));
-    out.push(block(term('prc'), s.page, boundaryNote(k, r, draw),
+    out.push(anchor('s-prc', block(term('prc'), s.page, boundaryNote(k, r, draw),
       prcNotes(r),
       list.some(x => x.sign === 'ЛЕВ') && note('У Льва Карта Планетного Управления совпадает с Картой Рождения. Автор считает, что качества карты от этого проявляются сильнее (стр. 12).'),
-      list.map(x => h('div', {class: 'field'}, h('div', {class: 'who'}, playing(x.card), h('div', {}, h('h3', {}, spoken(x.card)), h('div', {class: 'muted'}, `${cap(x.sign)}, ${PLANET[x.planet]}`), born(x.card))), prcText(x.card)))));
-    out.push(frameBlock(c, r.frame, g.frame), lifeBlock(r.life, g.life));
+      list.map(x => h('div', {class: 'field'}, h('div', {class: 'who'}, playing(x.card), h('div', {}, h('h3', {}, spoken(x.card)), h('div', {class: 'muted'}, `${cap(x.sign)}, ${PLANET[x.planet]}`), born(x.card))), prcText(x.card))))));
+    out.push(anchor('s-karma', frameBlock(c, r.frame, g.frame)), anchor('s-life', lifeBlock(r.life, g.life)));
   }
   out.push(limits());
   return [name, out];
@@ -276,9 +289,13 @@ function linkItem(l, who, partner, short) {
   if (!t) return h('li', {}, h('h3', {}, h('span', {class: 'code'}, l.printed), slot), note(`Такого сокращения нет в списке книги (стр. 23), поэтому толкования нет.${l.suggested ? ` Возможно, имелась в виду связь ${l.suggested}, но это предположение.` : ' Что имелось в виду, неизвестно.'}`),
     l.suggested && more(`Предположительно: ${l.suggested}, ${T().links[l.suggested].title}`, T().links[l.suggested]));
   const common = T().common[t.shared];
-  return h('li', {}, h('h3', {}, h('span', {class: 'code'}, l.printed), linkTitle(t.title)), h('p', {class: 'roles'}, `${slot}. Человек: `, h('span', {class: 'name'}, who), '. Партнёр: ', h('span', {class: 'name'}, partner), '.'),
-    alias && note('В таблицах и на стр. 329 напечатано ДНК, а в списке сокращений на стр. 23 эта связь названа ДКН.'), t.notes.filter(n => !(alias && /ДНК/.test(n)) && !isIndexNote(n)).map(n => note(n)), brief(t),
-    linkMore(t, common, !short));
+  const remarks = t.notes.filter(n => !(alias && /ДНК/.test(n)) && !isIndexNote(n)), title = linkTitle(t.title);
+  return h('li', {class: 'fold'}, h('details', {class: 'one'},
+    h('summary', {}, h('h3', {}, h('span', {class: 'code'}, l.printed), t.title), (alias || remarks.length > 0) && h('span', {class: 'flag'}, 'есть пометка о книге')),
+    title.length > 1 && h('p', {class: 'small'}, title),
+    h('p', {class: 'roles'}, `${slot}. Человек: `, h('span', {class: 'name'}, who), '. Партнёр: ', h('span', {class: 'name'}, partner), '.'),
+    alias && note('В таблицах и на стр. 329 напечатано ДНК, а в списке сокращений на стр. 23 эта связь названа ДКН.'), remarks.map(n => note(n)), brief(t),
+    linkMore(t, common, !short)));
 }
 // Одно сравнение через КПУ: две первые связи, под ними вся остальная строка таблицы
 function comparison(c, who, partner) {
@@ -296,11 +313,11 @@ const NO_MEAN = {SAME_DAY: 'Дни рождения совпадают. КПУ �
 function screenPair() {
   const a = calc('a'), b = calc('b'); if (!a || !b) return null;
   const R = {a, b}, res = engine.pair(a, b), N = {a: nameOf('a'), b: nameOf('b')};
-  const head = k => h('div', {class: 'panel'}, h('div', {class: 'who'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'), !people[k].id && h('div', {}, saveButton(k, true)))),
-    midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw), prcNotes(R[k]));
-  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), !res.joker && h('p', {}, shareButton('pair')), disclaimer(), h('div', {class: 'duo'}, head('a'), head('b'))];
+  const head = k => h('div', {class: 'panel'}, playing(R[k].birth.card), h('div', {}, h('h2', {class: 'name'}, N[k]), h('div', {class: 'small muted'}, dateText(R[k].date), R[k].hypothetical && ', возможная дата'), h('div', {class: 'small'}, prcLine(R[k])), h('a', {href: '#/' + k}, 'Разбор человека'), h('div', {}, saveButton(k, true))));
+  const out = [h('p', {}, h('a', {href: '#/'}, 'Изменить даты')), h('h1', {tabindex: '-1', class: 'name'}, `${N.a} и ${N.b}`), h('div', {class: 'heads'}, head('a'), head('b')),
+    ['a', 'b'].map(k => [midnightNote(k, R[k], draw), boundaryNote(k, R[k], draw), prcNotes(R[k])])];
   const title = `${N.a} и ${N.b}`;
-  if (res.joker) return [title, [...out, note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.'), limits()], true];
+  if (res.joker) return [title, [...out, disclaimer(), note('Один из людей Джокер. В книге у него нет таблицы связей и индексов, поэтому разбор пары по книге невозможен. Описания обоих людей доступны по ссылкам выше.'), limits()], true];
 
   const W = {ab: ['a', 'b'], ba: ['b', 'a']};
   // При каких именно знаках возникает совпадение
@@ -317,33 +334,41 @@ function screenPair() {
 
   const summary = d => {
     const [x, y] = W[d], row = res[d].comparisons[0].row, first = row.links[0], ft = first.text && T().links[first.text];
-    return h('div', {class: 'panel'}, h('h3', {class: 'name'}, `Как это переживает ${N[x]}`), h('p', {class: 'roles'}, 'Карта ', suited(row.subject), ' в отношениях с картой ', suited(row.partner), ', ', page(row.page)),
-      indexList(row.indexes), row.otherPrint && note(`В примере на стр. ${row.otherPrint.page} для этой же пары напечатаны индексы ${row.otherPrint.indexes.map(signed).join(', ')}. На стр. 24 и в таблице на стр. ${row.page}: ${row.indexes.map(i => signed(i.value)).join(', ')}.`),
-      ft && h('p', {}, h('strong', {}, 'Самая сильная связь: '), `${first.printed}. `, ft.sections[0].blocks.map(z => z.text).join(' ')));
+    const tile = v => { const b = term(v.kind, SOFT[v.kind]); b.setAttribute('aria-label', IDX[v.kind]); return h('div', {}, h('b', {}, signed(v.value)), b); };
+    return [h('h3', {class: 'name'}, `Как это переживает ${N[x]}`), h('p', {class: 'roles'}, 'Карта ', suited(row.subject), ' в отношениях с картой ', suited(row.partner), ', ', page(row.page)),
+      h('div', {class: 'trio'}, row.indexes.map(tile)),
+      row.indexes.filter(v => !v.text).map(v => h('p', {class: 'small muted'}, `В главе VI нет толкования для ${IDX_OF[v.kind]} ${signed(v.value)}.`)),
+      row.otherPrint && note(`В примере на стр. ${row.otherPrint.page} для этой же пары напечатаны индексы ${row.otherPrint.indexes.map(signed).join(', ')}. На стр. 24 и в таблице на стр. ${row.page}: ${row.indexes.map(i => signed(i.value)).join(', ')}.`),
+      ft && h('p', {}, h('strong', {}, 'Самая сильная связь: '), `${first.printed}. `, ft.sections[0].blocks.map(z => z.text).join(' ')),
+      h('details', {}, h('summary', {}, 'Что означают три числа'), indexList(row.indexes))];
   };
-  out.push(block('Сводка', null, h('p', {class: 'muted small'}, 'У каждого свой взгляд на отношения, поэтому в книге для пары две строки (стр. 22). Числа взяты из неё дословно, приложение их не усредняет.'), h('div', {class: 'duo'}, summary('ab'), summary('ba'))));
   // В примере на стр. 27 КПУ Бубновых Семёрок названа иначе, чем в таблице
   const example = [a, b].every(r => r.birth.card === '7D' && r.prc.options.some(o => o.cards.some(c => c.card === '5S'))) && !res.ab.sameDay;
   if (example) special.unshift(h('li', {}, note('На стр. 27 автор приводит похожую пару, людей с днями рождения 10 июня и 4 сентября, и называет их КПУ 5♣. В таблице на стр. 164 для обеих дат напечатано 5♠, здесь взято это значение.')));
-  if (special.length) out.push(block('Совпадения карт', '23, 27', h('ul', {class: 'links'}, special)));
+  const matches = special.length ? block('Совпадения карт', '23, 27', h('ul', {class: 'links'}, special)) : null;
+  const around = () => block('Кто ещё родился под этими картами', 11, h('ul', {class: 'cards'}, ['a', 'b'].map(k => cardRow(R[k].birth.card, h('span', {class: 'name'}, N[k] + ':')))), h('p', {}, shareButton('pair')), disclaimer());
 
   const holder = h('div');
   const paint = () => {
     const [x, y] = W[direction], v = res[direction], main = v.comparisons[0], blanks = main.row.links.filter(l => ['BLANK', 'PRINTED_NO'].includes(l.status)).length;
     const btn = d => h('button', {type: 'button', 'aria-pressed': String(direction === d), 'data-key': 'dir' + d, onclick: () => { direction = d; paint(); holder.querySelector(`[data-key=dir${d}]`).focus(); }}, h('span', {class: 'cut'}, `Взгляд: ${N[W[d][0]]}`));
-    holder.replaceChildren(...[h('div', {class: 'sticky row', role: 'group', 'aria-label': 'Чей взгляд'}, btn('ab'), btn('ba')),
-      block([term('link', 'Связи'), ' по ', term('birth', 'Картам Рождения')], main.row.page, h('p', {}, comparisonTitle(main, N[x], N[y])), h('p', {class: 'muted small'}, 'От самой сильной к самой слабой (стр. 22). ', term('roles', 'Кто здесь человек, а кто партнёр'), blanks > 0 && ' Связей меньше пяти: автор советует таким уделять больше внимания (стр. 24).'),
-        h('ul', {class: 'links'}, main.row.links.map(l => linkItem(l, N[x], N[y])))),
-      block([term('link', 'Связи'), ' через ', term('prc', 'КПУ')], '27, 28', h('p', {class: 'muted small'}, 'К связям по Картам Рождения автор добавляет две первые связи из каждого сравнения с Картами Планетного Управления.'),
+    const openAll = e => { const list = [...holder.querySelectorAll('#p-links details.one')], open = list.some(d => !d.open); for (const d of list) d.open = open; e.target.textContent = open ? 'Свернуть все связи' : 'Открыть все связи'; };
+    holder.replaceChildren(...[h('nav', {class: 'jump', 'aria-label': 'Чей взгляд и переход по разбору'}, h('div', {class: 'dir', role: 'group', 'aria-label': 'Чей взгляд'}, btn('ab'), btn('ba')),
+        chips([['p-sum', 'Суть'], ['p-links', 'Связи'], ['p-prc', 'КПУ'], ['p-mean', 'Среднее']])),
+      anchor('p-sum', block('Сводка', null, summary(direction), h('p', {class: 'muted small'}, 'У каждого свой взгляд на отношения, поэтому в книге для пары две строки (стр. 22). Второй взгляд открывает кнопка сверху. Числа взяты из книги дословно, приложение их не усредняет.'))),
+      around(), matches,
+      anchor('p-links', block([term('link', 'Связи'), ' по ', term('birth', 'Картам Рождения')], main.row.page, h('p', {}, comparisonTitle(main, N[x], N[y])), h('p', {class: 'muted small'}, 'От самой сильной к самой слабой (стр. 22). ', term('roles', 'Кто здесь человек, а кто партнёр'), blanks > 0 && ' Связей меньше пяти: автор советует таким уделять больше внимания (стр. 24).'),
+        h('ul', {class: 'links'}, main.row.links.map(l => linkItem(l, N[x], N[y]))), h('p', {}, h('button', {type: 'button', onclick: openAll}, 'Открыть все связи')))),
+      anchor('p-prc', block([term('link', 'Связи'), ' через ', term('prc', 'КПУ')], '27, 28', h('p', {class: 'muted small'}, 'К связям по Картам Рождения автор добавляет две первые связи из каждого сравнения с Картами Планетного Управления.'),
         v.sameDay && note(NO_MEAN.SAME_DAY), v.comparisons.slice(1).map(c => comparison(c, N[x], N[y])),
         v.reference.length > 0 && h('details', {}, h('summary', {}, `Для справки: остальные строки таблиц (${v.reference.length})`), h('p', {class: 'muted small'}, 'Эти строки напечатаны в таблицах книги, но самостоятельным сравнением здесь не служат: ' + (v.sameDay ? 'дни рождения совпадают.' : 'в них повторяется карта, которая уже участвует в разборе.') + ' В среднее они не входят.'),
           v.reference.some(c => c.why === 'SAME_AS_BIRTH') && note('У Льва КПУ та же, что Карта Рождения, поэтому сравнения с ней повторяют сравнения с Картой Рождения.'),
-          v.reference.map(c => comparison(c, N[x], N[y])))),
-      block('Средние индексы четырёх сравнений', 28, v.mean ? [h('p', {class: 'muted small'}, 'Так считает автор в примере на стр. 28: складывает четыре строки и делит на четыре. ' + (v.printedMean ? 'Это та самая пара карт, поэтому ниже есть и числа, напечатанные в книге.' : 'Он советует округлить результат, но общего правила округления в книге нет, поэтому здесь точные числа.')),
+          v.reference.map(c => comparison(c, N[x], N[y]))))),
+      anchor('p-mean', block('Средние индексы четырёх сравнений', 28, v.mean ? [h('p', {class: 'muted small'}, 'Так считает автор в примере на стр. 28: складывает четыре строки и делит на четыре. ' + (v.printedMean ? 'Это та самая пара карт, поэтому ниже есть и числа, напечатанные в книге.' : 'Он советует округлить результат, но общего правила округления в книге нет, поэтому здесь точные числа.')),
         h('div', {class: 'scroll', tabindex: '0', role: 'group', 'aria-label': 'Расчёт среднего'}, h('table', {}, h('tr', {}, h('th', {}, 'Сравнение'), Object.values(IDX).map(t => h('th', {}, t))),
           v.comparisons.map(c => h('tr', {}, h('td', {}, suited(c.row.subject), ' → ', suited(c.row.partner)), c.row.indexes.map(i => h('td', {}, signed(i.value))))),
           h('tr', {}, h('th', {}, 'Среднее'), v.mean.map(m => h('td', {}, signed(m.exact).replace('.', ',')))), v.printedMean && h('tr', {}, h('th', {}, `В книге, стр. ${v.printedMean.page}`), v.printedMean.values.map(n => h('td', {}, signed(n)))))) ]
-        : note('Среднее не считается. ' + NO_MEAN[v.noMean]))]);
+        : note('Среднее не считается. ' + NO_MEAN[v.noMean])))].filter(Boolean));
     keepOpen();
   };
   paint(); out.push(holder);
